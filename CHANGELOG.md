@@ -2,6 +2,12 @@
 
 本项目的版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，日志格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.2.3-b612.8] - 2026-11-27
+
+### Fixed
+
+- Document quotes now recover line numbers that the exact reverse-match missed (「有的时候显示，有的时候不显示」): rendered previews strip `**bold**`/code markers, collapse `（  ）` double spaces and turn block boundaries into newlines, so the exact substring lookup failed and the quote degraded to a path-only label. The async enrich now falls back to a relaxed match on a normalized projection — whitespace runs collapse to one space, inline markdown noise (`*`, backtick, `~`, `#`) is dropped anywhere, and list / blockquote / ordered-number / heading prefixes vanish at line starts — with a per-character offset map back to REAL 1-based source lines. Still unique-hit only: ambiguous selections stay path-only, and an exact match always wins first. 7 new tests (including the exam-question preview case that failed before).
+
 ## [1.2.3-b612.7] - 2026-11-27
 
 ### Changed

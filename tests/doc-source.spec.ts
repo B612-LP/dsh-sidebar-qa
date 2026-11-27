@@ -5,6 +5,7 @@ import {
   docInsertText,
   docQuoteLabel,
   linesOfSelection,
+  linesOfSelectionRelaxed,
   matchDocTab,
 } from '../src/client/doc-source.ts'
 import type { SidebarqaBetterSidebarPathTab } from '../src/context-types.ts'
@@ -73,6 +74,43 @@ describe('docInsertHeader / docInsertText', () => {
   it('heads the insert text with the header line', () => {
     expect(docInsertText({ path: '/w/a/one.ts', cwd: '/w/a', startLine: 3, endLine: 4 }, 'body')).toBe('one.ts:3-4\nbody')
     expect(docInsertText({ path: '/w/a/one.ts', cwd: '/w/a' }, 'body')).toBe('one.ts\nbody')
+  })
+})
+
+describe('linesOfSelectionRelaxed', () => {
+  const exam = [
+    '前言',
+    '**4. [单选题]** 满足实施力控制较好、回答率低、保密性好的调查是（  ）。',
+    '- A. 入户面访',
+    '- B. 拦截面访',
+  ].join('\n')
+
+  it('keeps mapping an exact hit identically', () => {
+    expect(linesOfSelectionRelaxed(exam, '前言')).toEqual({ start: 1, end: 1 })
+  })
+
+  it('maps a preview selection that lost bold markers and double spaces', () => {
+    const domText = '4. [单选题] 满足实施力控制较好、回答率低、保密性好的调查是（ ）。 A. 入户面访'
+    expect(linesOfSelection(exam, domText)).toBeNull()
+    expect(linesOfSelectionRelaxed(exam, domText)).toEqual({ start: 2, end: 3 })
+  })
+
+  it('strips heading, list and ordered-list line prefixes', () => {
+    const source = ['# Alpha', '1. one', '- two', '> three'].join('\n')
+    expect(linesOfSelectionRelaxed(source, 'Alpha\none\ntwo\nthree')).toEqual({ start: 1, end: 4 })
+  })
+
+  it('collapses whitespace-only differences', () => {
+    expect(linesOfSelection('alpha  beta', 'alpha beta')).toBeNull()
+    expect(linesOfSelectionRelaxed('alpha  beta', 'alpha beta')).toEqual({ start: 1, end: 1 })
+  })
+
+  it('still returns null when the hit is ambiguous', () => {
+    expect(linesOfSelectionRelaxed(`${exam}\n${exam}`, 'A. 入户面访')).toBeNull()
+  })
+
+  it('still returns null for an empty selection', () => {
+    expect(linesOfSelectionRelaxed(exam, '   \n  ')).toBeNull()
   })
 })
 

@@ -12,7 +12,7 @@
  * `doc-source.ts`).
  */
 import type { SidebarqaDocSource } from '../context-types.ts'
-import { docTabIdOf, linesOfSelection, matchDocTab, type DocTabInfo } from './doc-source.ts'
+import { docTabIdOf, linesOfSelectionRelaxed, matchDocTab, type DocTabInfo } from './doc-source.ts'
 
 /** Maximum selected-text length admitted (task-book bound). */
 export const MAX_SELECTION_CHARS = 2000
@@ -168,7 +168,7 @@ export function createSelectionController(
       .catch(() => null)
       .then((source) => {
         if (seq !== enrichSeq || selection !== snapshot || source === null) return
-        const lines = linesOfSelection(source, snapshot.text)
+        const lines = linesOfSelectionRelaxed(source, snapshot.text)
         if (lines === null) return
         selection = {
           ...snapshot,

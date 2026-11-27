@@ -137,3 +137,95 @@ export function linesOfSelection(source: string, selected: string): SelectionLin
     end: lineAt(source, at + Math.max(text.length - 1, 0)),
   }
 }
+
+/** Inline markdown noise dropped ANYWHERE during relaxed matching. */
+const MD_INLINE_NOISE_RE = /[`*~#]/
+
+/**
+ * Line-start markers dropped before whitespace: list bullets, blockquotes,
+ * ordered-list numbers, heading runs. Mid-text hyphens and digits are real
+ * prose and survive — only the line-start state lets them be markers.
+ */
+const MD_LINE_PREFIX_RE = /^(?:[-+>]|\d{1,3}[.)]|#+)(?=\s)/
+
+interface NormalizedDocText {
+  text: string
+  /** offsets[i] = index of normalized character i in the ORIGINAL text. */
+  offsets: number[]
+}
+
+/**
+ * The transformations a rendered-DOM selection has already undergone, applied
+ * to a text so both sides can meet: whitespace runs (newlines included)
+ * collapse to one space, emphasis / code / heading markers disappear, and
+ * list / quote / ordered-number prefixes vanish at line starts. The offset
+ * map keeps every kept character's original index so a relaxed match still
+ * yields REAL line numbers.
+ */
+function normalizeDocText(source: string): NormalizedDocText {
+  const chars: string[] = []
+  const offsets: number[] = []
+  let pendingSpace = false
+  let atLineStart = true
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!
+    if (ch === '\n') {
+      pendingSpace = true
+      atLineStart = true
+      continue
+    }
+    if (/\s/.test(ch)) {
+      pendingSpace = true
+      continue
+    }
+    if (atLineStart) {
+      // Swallow the WHOLE marker (`12.`, `#+`, `-`); atLineStart stays true
+      // so `- > x` chains strip too. Without consuming the full length, a
+      // stray `.` from an ordered marker would leak into the projection.
+      const prefix = MD_LINE_PREFIX_RE.exec(source.slice(i, i + 8))
+      if (prefix !== null) {
+        i += prefix[0].length - 1
+        continue
+      }
+      atLineStart = false
+    }
+    if (MD_INLINE_NOISE_RE.test(ch)) continue
+    if (pendingSpace && chars.length > 0) {
+      chars.push(' ')
+      offsets.push(i)
+    }
+    pendingSpace = false
+    chars.push(ch)
+    offsets.push(i)
+  }
+  return { text: chars.join(''), offsets }
+}
+
+/**
+ * Relaxed fallback for {@link linesOfSelection}: when the exact substring
+ * fails (a preview selection has lost its `**bold**` markers, collapsed
+ * `（  ）` spacing, and block boundaries), match on the normalized
+ * projection instead — still unique-hit only, still mapped back to real
+ * 1-based source lines. This deliberately goes beyond better-sidebar's exact
+ * mirror: rendered previews made exact matching miss far too often.
+ */
+export function linesOfSelectionRelaxed(source: string, selected: string): SelectionLines | null {
+  const exact = linesOfSelection(source, selected)
+  if (exact !== null) return exact
+  if (source.length > 4_000_000) return null
+  const hay = normalizeDocText(source)
+  const needle = normalizeDocText(selected)
+  let begin = 0
+  let end = needle.text.length
+  while (begin < end && needle.text[begin] === ' ') begin++
+  while (end > begin && needle.text[end - 1] === ' ') end--
+  const text = needle.text.slice(begin, end)
+  if (text === '') return null
+  const at = hay.text.indexOf(text)
+  if (at === -1) return null
+  if (hay.text.indexOf(text, at + 1) !== -1) return null
+  return {
+    start: lineAt(source, hay.offsets[at]!),
+    end: lineAt(source, hay.offsets[at + text.length - 1]!),
+  }
+}
