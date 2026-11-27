@@ -27,6 +27,7 @@ import { AskPanel } from './AskPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { SelectionPopover } from './SelectionPopover.tsx'
 import { createSelectionController } from './selection.ts'
+import { createDocTools } from './doc-tools.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { iconOf } from './host-primitives.ts'
 import { insertQuoteIntoComposerDeferred } from './draft-insert.ts'
@@ -119,8 +120,13 @@ export function apply(ctx: Context): void {
   // The controller reads the CURRENT session id at capture time through the same
   // rule the rest of the plugin uses (see `current-session.ts`: the session the
   // main pane retains — NOT a `current` field, which does not exist).
+  // The doc tools let the SAME controller also capture selections inside
+  // better-sidebar's editor panes; absent better-sidebar they degrade to a
+  // no-op and the capture stays chat-only.
+  const docTools = createDocTools(ctx)
   const selectionController = createSelectionController(
     () => resolveCurrentSessionId(ctx.sessions.list.getSnapshot()) ?? '',
+    docTools,
   )
 
   // ── DSH language ──────────────────────────────────────────────────────────
@@ -165,7 +171,15 @@ export function apply(ctx: Context): void {
   // this tab with a quote of its own; both ride the same channel.
   const onAsk = (quote: PendingQuote, sessionId: string): void => {
     store.setPendingQuote(sessionId, quote)
-    sidebar.openAsk({ sessionId }, { quote: quote.text, messageId: quote.messageId, role: quote.role })
+    sidebar.openAsk(
+      { sessionId },
+      {
+        quote: quote.text,
+        messageId: quote.messageId,
+        role: quote.role,
+        doc: quote.doc,
+      },
+    )
   }
 
   // Capture a selection → append it as a `>` blockquote to the CURRENT

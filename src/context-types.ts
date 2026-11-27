@@ -231,6 +231,62 @@ export interface SidebarqaPendingQuote {
   text: string
   messageId?: string
   role?: string
+  /**
+   * A DOCUMENT selection (a file open in better-sidebar's editor): the quote
+   * came from a document tab, not a chat message. Absent on the chat flow.
+   * Line numbers are best-effort and may be absent (unique-match reverse
+   * mapping only).
+   */
+  doc?: SidebarqaDocSource
+}
+
+/** Where a document quote came from (mirror of capture-time facts). */
+export interface SidebarqaDocSource {
+  /** The file path the tab is bound to (workspace-relative or absolute). */
+  path: string
+  /** The content session's workspace root, when known. */
+  cwd?: string
+  /** First selected source line (1-based, inclusive). */
+  startLine?: number
+  /** Last selected source line (1-based, inclusive). */
+  endLine?: number
+}
+
+/**
+ * Structural mirror of dsh-better-sidebar's published service
+ * (`ctx.betterSidebar`), limited to the two members the document-selection
+ * flow reads. Probed with `ctx.get` — NEVER injected (an injected service a
+ * host does not provide parks the fiber and fails the whole web boot).
+ */
+export interface SidebarqaBetterSidebarService {
+  /**
+   * Every tab bound to a path or address, across sessions. `sessionId` is the
+   * SEAT session (the chat session whose sidebar draws the tab), `id` the
+   * native tab id — the same value the host stamps into
+   * `[data-sidebar-right-tab]`.
+   */
+  nativePathTabs(): readonly SidebarqaBetterSidebarPathTab[]
+  /**
+   * Resolve one of the plugin's host routes (`sidebar/api/fs.read`) into a
+   * fetchable URL, keeping any reverse-proxy prefix.
+   */
+  hostRouteUrl(path: string): string
+}
+
+/** One row of {@link SidebarqaBetterSidebarService.nativePathTabs}. */
+export interface SidebarqaBetterSidebarPathTab {
+  /** The SEAT session the tab is drawn in (native tab ids restart per session). */
+  sessionId: string
+  /** The session the tab's CONTENT belongs to (its editor's cwd scope). */
+  scopeSessionId: string
+  /** That session's workspace root, for resolving a workspace-relative path. */
+  cwd: string | undefined
+  /** The native tab id (matches the host DOM marker). */
+  id: string
+  /** The bound path — a file path, or a browser tab's address. */
+  path: string
+  /** The chip title. */
+  title: string
 }
 
 /**
@@ -1176,6 +1232,13 @@ declare module 'cordis' {
      * `src/client/sidebar-native.ts`.
      */
     sidebarRight: SidebarqaSidebarRightService
+    /**
+     * dsh-better-sidebar's registry service, when that plugin is composed into
+     * the deployment. OPTIONAL: read with `ctx.get('betterSidebar')` and guard
+     * the result — document-selection capture degrades to "chat only" without
+     * it. Never inject it.
+     */
+    betterSidebar: SidebarqaBetterSidebarService
     /**
      * Subscribe to the session append feed (mirror of the cordis event API):
      * the listener receives every appended session event with the LIVE

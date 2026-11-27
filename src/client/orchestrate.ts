@@ -27,6 +27,7 @@ import { sidebarqaApi, type ContextResult, type SidebarqaConfigView } from './ap
 import { currentModelOf, mintRequestId, unwrapRemote } from './session-wire.ts'
 import { selectAnswerModel } from './select-answer-model.ts'
 import { buildFirstMessage, followUpTitle, parseUserMessage, topicFromQuote } from './injection.ts'
+import { docQuoteLabel } from './doc-source.ts'
 import { hasTurnEnded, transcriptOf } from './answer.ts'
 import { buildTitleInput } from '../title.ts'
 import { promptsOf } from '../prompt-locale.ts'
@@ -152,7 +153,9 @@ export async function askFollowUp(
   // the user's question — see prompt-locale.ts — not this setting).
   const locale = promptLocale()
   const prompts = promptsOf(locale)
-  const label = quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
+  const label = quote.doc !== undefined
+    ? docQuoteLabel(quote.doc)
+    : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
 
   let strategy: SidebarqaHistoryStrategy = input.strategy ?? config.historyStrategy ?? 'compressed'
 

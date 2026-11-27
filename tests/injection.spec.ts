@@ -50,6 +50,50 @@ describe('buildQuotedContext', () => {
   })
 })
 
+describe('buildQuotedContext (doc)', () => {
+  it('emits source="doc" with the relative path and line range', () => {
+    const out = buildQuotedContext(
+      { text: 'const x = 1', doc: { path: '/w/a/src/one.ts', cwd: '/w/a', startLine: 12, endLine: 15 } },
+      'one.ts L12-15',
+    )
+    expect(out).toContain('source="doc"')
+    expect(out).toContain('path="src/one.ts"')
+    expect(out).toContain('line_start="12"')
+    expect(out).toContain('line_end="15"')
+    expect(out).not.toContain('message_id')
+    expect(out).not.toContain('role=')
+    expect(out).toContain('const x = 1')
+  })
+
+  it('omits line_end when it equals line_start, and both when unknown', () => {
+    const single = buildQuotedContext({ text: 'a', doc: { path: '/p.ts', startLine: 3, endLine: 3 } }, 'p.ts L3')
+    expect(single).toContain('line_start="3"')
+    expect(single).not.toContain('line_end')
+    const none = buildQuotedContext({ text: 'a', doc: { path: '/p.ts' } }, 'p.ts')
+    expect(none).not.toContain('line_start')
+    expect(none).not.toContain('line_end')
+  })
+
+  it('escapes the path and the body', () => {
+    const out = buildQuotedContext({ text: 'a<b', doc: { path: '/w/a"q"/x.ts', cwd: '/w/a"q"' } }, 'x.ts')
+    expect(out).toContain('path="x.ts"') // cwd prefix stripped despite the quote
+    expect(out).not.toContain('/w/a"q"')
+    expect(out).toContain('a&lt;b')
+  })
+
+  it('round-trips through parseUserMessage', () => {
+    const first = buildFirstMessage(
+      null,
+      { text: 'gamma', doc: { path: '/w/a/src/one.ts', cwd: '/w/a', startLine: 3 } },
+      '这是什么',
+      'one.ts L3',
+    )
+    const parsed = parseUserMessage(first)
+    expect(parsed.quote).toBe('gamma')
+    expect(parsed.question).toBe('这是什么')
+  })
+})
+
 describe('buildFirstMessage', () => {
   it('prepends the governing intro at the very start', () => {
     const out = buildFirstMessage('摘要', { text: '引文' }, '问题', 'Agent 回复')

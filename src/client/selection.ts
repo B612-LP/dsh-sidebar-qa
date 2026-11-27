@@ -3,7 +3,16 @@
  * conversation, validate them (single message node, not streaming, bounded),
  * and expose the latest valid selection through a small external-store
  * controller the floating popover renders from. Pure DOM — no React here.
+ *
+ * A selection that does NOT live in a chat message may live in a DOCUMENT
+ * (a file better-sidebar's editor draws inside a `[data-sidebar-right-tab]`
+ * body). Those are captured too when a doc resolver is provided: the quote
+ * carries the file path, and line numbers are filled in asynchronously by
+ * reverse-mapping the selected text against the file's source (see
+ * `doc-source.ts`).
  */
+import type { SidebarqaDocSource } from '../context-types.ts'
+import { docTabIdOf, linesOfSelection, matchDocTab, type DocTabInfo } from './doc-source.ts'
 
 /** Maximum selected-text length admitted (task-book bound). */
 export const MAX_SELECTION_CHARS = 2000
@@ -15,6 +24,16 @@ export interface SelectionSnapshot {
   anchorKey: string | undefined
   rect: { left: number; top: number; width: number; bottom: number }
   sessionId: string
+  /** Present when the selection came from a document tab (kind `'doc'`). */
+  doc?: SidebarqaDocSource
+}
+
+/** Host-side collaborators the document flow needs (all optional). */
+export interface SelectionDocTools {
+  /** Map a `[data-sidebar-right-tab]` id to its path tab, or null. */
+  resolveDoc(tabId: string, currentSessionId: string): DocTabInfo | null
+  /** Read a file's source text, or null on any failure. */
+  readDocText(sessionId: string, cwd: string | undefined, path: string): Promise<string | null>
 }
 
 /** The popover-ready controller state. */
@@ -40,7 +59,10 @@ export function roleOfKind(kind: string): 'user' | 'assistant' {
 }
 
 /** Capture and validate the current window selection, or null when invalid. */
-export function captureSelection(currentSessionId: string): SelectionSnapshot | null {
+export function captureSelection(
+  currentSessionId: string,
+  docTools?: SelectionDocTools,
+): SelectionSnapshot | null {
   const sel = window.getSelection()
   if (sel === null || sel.isCollapsed || sel.rangeCount === 0) return null
   const text = sel.toString()
@@ -48,17 +70,38 @@ export function captureSelection(currentSessionId: string): SelectionSnapshot | 
   const range = sel.getRangeAt(0)
   const startAnchor = chatAnchorOf(range.startContainer)
   const endAnchor = chatAnchorOf(range.endContainer)
-  if (startAnchor === null || startAnchor !== endAnchor) return null
-  if (isStreaming(startAnchor)) return null
-  const kind = startAnchor.dataset.chatFlowKind ?? ''
-  const anchorKey = startAnchor.dataset.chatAnchorKey
+  if (startAnchor !== null && startAnchor === endAnchor) {
+    if (isStreaming(startAnchor)) return null
+    const kind = startAnchor.dataset.chatFlowKind ?? ''
+    const anchorKey = startAnchor.dataset.chatAnchorKey
+    const rect = range.getBoundingClientRect()
+    return {
+      text,
+      kind,
+      anchorKey,
+      rect: { left: rect.left, top: rect.top, width: rect.width, bottom: rect.bottom },
+      sessionId: currentSessionId,
+    }
+  }
+  // Not a chat message selection — a document tab, when both ends share one
+  // tab body and a resolver can name the file. Everything else stays invalid.
+  if (docTools === undefined) return null
+  const startTab = docTabIdOf(range.startContainer)
+  if (startTab === null || startTab !== docTabIdOf(range.endContainer)) return null
+  const info = docTools.resolveDoc(startTab, currentSessionId)
+  if (info === null) return null
   const rect = range.getBoundingClientRect()
+  const doc: SidebarqaDocSource = {
+    path: info.path,
+    ...(info.cwd !== undefined && info.cwd !== '' ? { cwd: info.cwd } : {}),
+  }
   return {
     text,
-    kind,
-    anchorKey,
+    kind: 'doc',
+    anchorKey: startTab,
     rect: { left: rect.left, top: rect.top, width: rect.width, bottom: rect.bottom },
-    sessionId: currentSessionId,
+    sessionId: info.sessionId,
+    doc,
   }
 }
 
@@ -73,10 +116,16 @@ export interface SelectionController {
 const DEBOUNCE_MS = 200
 
 /** Create one selection controller (call once per plugin activation). */
-export function createSelectionController(getSessionId: () => string): SelectionController {
+export function createSelectionController(
+  getSessionId: () => string,
+  docTools?: SelectionDocTools,
+): SelectionController {
   let selection: SelectionSnapshot | null = null
   const listeners = new Set<() => void>()
   let debounceTimer: number | undefined
+  // Monotonic token guarding the async line enrich: only the LATEST capture's
+  // enrich may write, and only while the captured snapshot is still current.
+  let enrichSeq = 0
 
   // useSyncExternalStore requires a STABLE snapshot reference between
   // notifications — a fresh object each call would loop React (#185).
@@ -88,7 +137,7 @@ export function createSelectionController(getSessionId: () => string): Selection
   }
 
   const recompute = (): void => {
-    const next = captureSelection(getSessionId())
+    const next = captureSelection(getSessionId(), docTools)
     const changed = (selection === null) !== (next === null)
       || (selection !== null && next !== null && (
         selection.text !== next.text
@@ -99,6 +148,34 @@ export function createSelectionController(getSessionId: () => string): Selection
     if (!changed) return
     selection = next
     notify()
+    scheduleDocLineEnrich()
+  }
+
+  /**
+   * Fill in the doc quote's line numbers in the background: read the file's
+   * source and reverse-map the selected text (unique match only). The popover
+   * is already up without lines; this only upgrades it. Discarded silently
+   * when the selection moved on (stale snapshot) or the read fails.
+   */
+  const scheduleDocLineEnrich = (): void => {
+    const snapshot = selection
+    if (snapshot === null || snapshot.doc === undefined) return
+    if (snapshot.doc.startLine !== undefined) return
+    if (docTools === undefined) return
+    const seq = ++enrichSeq
+    const { doc } = snapshot
+    docTools.readDocText(snapshot.sessionId, doc.cwd, doc.path)
+      .catch(() => null)
+      .then((source) => {
+        if (seq !== enrichSeq || selection !== snapshot || source === null) return
+        const lines = linesOfSelection(source, snapshot.text)
+        if (lines === null) return
+        selection = {
+          ...snapshot,
+          doc: { ...doc, startLine: lines.start, endLine: lines.end },
+        }
+        notify()
+      })
   }
 
   const onSelectionChange = (): void => {

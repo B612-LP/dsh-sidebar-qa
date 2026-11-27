@@ -253,6 +253,25 @@ describe('quoteOfNavParams', () => {
     expect(quoteOfNavParams({ quote: '' })).toBeNull()
     expect(quoteOfNavParams({ quote: 42 })).toBeNull()
   })
+
+  it('keeps a well-formed doc source on the quote', () => {
+    expect(quoteOfNavParams({
+      quote: 'q',
+      doc: { path: '/w/a/src/one.ts', cwd: '/w/a', startLine: 12, endLine: 15 },
+    })).toEqual({
+      text: 'q',
+      doc: { path: '/w/a/src/one.ts', cwd: '/w/a', startLine: 12, endLine: 15 },
+    })
+  })
+
+  it('drops malformed doc fields but keeps the quote', () => {
+    expect(quoteOfNavParams({ quote: 'q', doc: { path: '' } })).toEqual({ text: 'q' })
+    expect(quoteOfNavParams({ quote: 'q', doc: 'one.ts' })).toEqual({ text: 'q' })
+    expect(quoteOfNavParams({ quote: 'q', doc: { path: '/a.ts', startLine: 0 } }))
+      .toEqual({ text: 'q', doc: { path: '/a.ts' } })
+    expect(quoteOfNavParams({ quote: 'q', doc: { path: '/a.ts', endLine: 1.5 } }))
+      .toEqual({ text: 'q', doc: { path: '/a.ts' } })
+  })
 })
 
 describe('takeQuoteOnce', () => {

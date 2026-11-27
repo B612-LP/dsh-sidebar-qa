@@ -2,6 +2,14 @@
 
 本项目的版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，日志格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.2.3-b612.5] - 2026-11-27
+
+### Added
+
+- Selections inside a DOCUMENT (a file open in dsh-better-sidebar's editor pane) now offer 提问: the quote carries the file path (workspace-relative when known) and 1-based source lines when the selected text maps back to a unique location in the file. The ask parents to the seat session the editor pane belongs to; better-sidebar's own 添加到对话 bar keeps covering insertion, so the document popover renders only the ask button, anchored below the selection.
+- Document line numbers are filled in asynchronously: the popover appears immediately, then upgrades with `L<start>` / `L<start>-<end>` once the file's source is read through better-sidebar's host-routed `fs.read` API and the text reverse-maps uniquely. Stale captures and failed reads degrade silently to a path-only quote.
+- `<quoted_context>` blocks for document quotes use `source="doc"` with `path` / `line_start` / `line_end` attributes (XML-escaped as before); chat quotes keep `source="agent-history"` byte-identical. Navigation params validate the `doc` payload defensively, and 16 new pure-function tests cover tab matching, path/label rendering, line reverse-mapping, and the doc context block.
+
 ## [1.2.3-b612.4] - 2026-11-17
 
 ### Fixed

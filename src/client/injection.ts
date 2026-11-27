@@ -11,6 +11,7 @@
  */
 import { promptsOf, QUESTION_LABELS, type PromptLocale } from '../prompt-locale.ts'
 import type { PendingQuote } from './store.ts'
+import { docHeaderPath } from './doc-source.ts'
 
 /** Maximum quoted-text length admitted into the XML block. */
 export const QUOTE_MAX_LEN = 2000
@@ -66,9 +67,30 @@ function attr(name: string, value: string | undefined): string {
  * Build the `<quoted_context>` XML block for one captured selection.
  * Selection offsets are only meaningful when the message id is known; they are
  * omitted otherwise.
+ *
+ * A DOCUMENT quote (`quote.doc`) carries a different attribute set: `source`
+ * is `"doc"` and the provenance is the file path (workspace-relative when the
+ * content session's cwd is known) plus 1-based source lines when the reverse
+ * mapping found a unique match. `line_end` is omitted when it equals
+ * `line_start`.
  */
 export function buildQuotedContext(quote: PendingQuote, label: string): string {
   const body = escapeXml(boundText(quote.text, QUOTE_MAX_LEN))
+  const doc = quote.doc
+  if (doc !== undefined) {
+    const start = doc.startLine !== undefined ? String(doc.startLine) : undefined
+    const end = doc.endLine !== undefined && doc.endLine !== doc.startLine
+      ? String(doc.endLine)
+      : undefined
+    const attrs = [
+      attr('source', 'doc'),
+      attr('label', label),
+      attr('path', docHeaderPath(doc)),
+      attr('line_start', start),
+      attr('line_end', end),
+    ].join('')
+    return `<quoted_context${attrs}>\n${body}\n</quoted_context>`
+  }
   const messageId = quote.messageId ?? ''
   const role = quote.role ?? 'assistant'
   const turn = quote.turn ?? ''
@@ -203,7 +225,8 @@ function stripQuestionLabel(text: string): string {
 export function parseUserMessage(text: string): ParsedUserMessage {
   // Require whitespace after `<quoted_context` so the bare prose mention in
   // the intro ("见 <quoted_context> 块") never matches — only the real
-  // block, which always carries ` source="agent-history" ...` attributes.
+  // block, which always carries attributes (` source="agent-history"` or
+  // ` source="doc"`).
   const match = /<quoted_context\s[^>]*>([\s\S]*?)<\/quoted_context>/.exec(text)
   const quote = match === null ? null : unescapeXml(match[1]!.trim())
   const question = match === null

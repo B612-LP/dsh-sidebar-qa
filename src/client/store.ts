@@ -11,6 +11,7 @@
  * walking the parent chain to the top.
  */
 import { removeSubtree, subtreeIds } from './history-scope.ts'
+import type { SidebarqaDocSource } from '../context-types.ts'
 
 const STORAGE_KEY = 'dsh-sidebar-qa:map'
 const TITLED_STORAGE_KEY = 'dsh-sidebar-qa:titled'
@@ -24,6 +25,11 @@ export interface PendingQuote {
   turn?: string
   selectionStart?: number
   selectionEnd?: number
+  /**
+   * A DOCUMENT selection (from better-sidebar's editor): quote source is a
+   * file, not a chat message. Absent on the chat flow.
+   */
+  doc?: SidebarqaDocSource
 }
 
 /** The immutable store snapshot consumed through useSyncExternalStore. */

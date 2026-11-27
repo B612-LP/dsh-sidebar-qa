@@ -39,15 +39,23 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
   // NO HOOKS BELOW THIS POINT: the early return above would make any hook a
   // conditional call. Both handlers are plain closures on purpose — wrapping
   // them in useCallback would sit after the return and break the hook order.
-  const { rect, text, kind, anchorKey, sessionId } = selection
+  //
+  // A DOCUMENT selection (better-sidebar's editor pane) renders ONLY 「提问」,
+  // anchored BELOW the selection: better-sidebar draws its own
+  // 添加到对话/插入引用 bar above the selection, so duplicating that button
+  // here would stack two identical actions on one selection.
+  const { rect, text, kind, anchorKey, sessionId, doc } = selection
+  const isDoc = doc !== undefined
   const left = rect.left + rect.width / 2
-  const top = rect.top - 10
+  const top = isDoc ? rect.bottom + 8 : rect.top - 10
 
-  const quoteOf = (): PendingQuote => ({
-    text,
-    role: roleOfKind(kind),
-    ...(anchorKey !== undefined ? { messageId: anchorKey } : {}),
-  })
+  const quoteOf = (): PendingQuote => isDoc
+    ? { text, doc }
+    : {
+        text,
+        role: roleOfKind(kind),
+        ...(anchorKey !== undefined ? { messageId: anchorKey } : {}),
+      }
 
   const ask = (): void => {
     const quote = quoteOf()
@@ -71,15 +79,17 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
 
   return (
     <div className={css.popover} style={{ left, top }}>
-      <button
-        type="button"
-        className={`${css.action} ${css.secondary}`}
-        onMouseDown={keepSelection}
-        onMouseUp={keepSelection}
-        onClick={fire(add)}
-      >
-        {t('askAddToConversation')}
-      </button>
+      {!isDoc && (
+        <button
+          type="button"
+          className={`${css.action} ${css.secondary}`}
+          onMouseDown={keepSelection}
+          onMouseUp={keepSelection}
+          onClick={fire(add)}
+        >
+          {t('askAddToConversation')}
+        </button>
+      )}
       <button
         type="button"
         className={`${css.action} ${css.primary}`}

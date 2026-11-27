@@ -66,6 +66,7 @@ import { createElement, Fragment, useMemo } from 'react'
 import type { ComponentType } from 'react'
 import type {
   Context,
+  SidebarqaDocSource,
   SidebarqaPendingQuote,
   SidebarqaSidebarRightService,
   SidebarqaSidebarRightTabInfo,
@@ -244,7 +245,29 @@ export function quoteOfNavParams(params: unknown): SidebarqaPendingQuote | null 
   const quote: SidebarqaPendingQuote = { text: record.quote }
   if (typeof record.messageId === 'string') quote.messageId = record.messageId
   if (typeof record.role === 'string') quote.role = record.role
+  const doc = docSourceOf(record.doc)
+  if (doc !== null) quote.doc = doc
   return quote
+}
+
+/**
+ * Validate an untrusted `doc` param into a {@link SidebarqaDocSource}. Only a
+ * plain object with a non-empty string `path` qualifies; every other field is
+ * taken when well-typed and dropped otherwise.
+ */
+function docSourceOf(value: unknown): SidebarqaDocSource | null {
+  if (value === null || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (typeof record.path !== 'string' || record.path === '') return null
+  const doc: SidebarqaDocSource = { path: record.path }
+  if (typeof record.cwd === 'string' && record.cwd !== '') doc.cwd = record.cwd
+  if (typeof record.startLine === 'number' && Number.isInteger(record.startLine) && record.startLine > 0) {
+    doc.startLine = record.startLine
+  }
+  if (typeof record.endLine === 'number' && Number.isInteger(record.endLine) && record.endLine > 0) {
+    doc.endLine = record.endLine
+  }
+  return doc
 }
 
 /**
@@ -281,6 +304,9 @@ function nativeAskParams(quote: unknown): Record<string, unknown> | undefined {
   const params: Record<string, unknown> = { quote: record.quote }
   if (typeof record.messageId === 'string') params.messageId = record.messageId
   if (typeof record.role === 'string') params.role = record.role
+  if (record.doc !== undefined && record.doc !== null && typeof record.doc === 'object') {
+    params.doc = record.doc
+  }
   return params
 }
 
