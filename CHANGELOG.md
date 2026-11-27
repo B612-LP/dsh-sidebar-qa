@@ -2,6 +2,12 @@
 
 本项目的版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，日志格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.2.3-b612.7] - 2026-11-27
+
+### Changed
+
+- The document popover anchors ABOVE the selection like the chat popover, replacing the below-selection placement that had avoided better-sidebar's own insert bar. The two bars now overlap and this bar wins the stack (z-index 2147483000); the user explicitly prefers the consistent anchor over avoiding the covered bar.
+
 ## [1.2.3-b612.6] - 2026-11-27
 
 ### Changed
