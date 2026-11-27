@@ -2,6 +2,13 @@
 
 本项目的版本遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，日志格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [1.2.3-b612.6] - 2026-11-27
+
+### Changed
+
+- The document popover now renders BOTH buttons (添加到对话 + 提问), matching the chat popover. On acceptance-testing feedback the ask-only variant read as a missing feature rather than a deliberate split, even though better-sidebar's own bar already covers insertion above the selection; the duplicate add button below the selection is now the deliberate, self-sufficient shape.
+- 添加到对话 on a document quote no longer inserts the bare selected text: the composer payload is headed by a `rel:N[-M]` source line (better-sidebar's insert header shape), so the inserted quote stays locatable in the file even without better-sidebar's chip builder.
+
 ## [1.2.3-b612.5] - 2026-11-27
 
 ### Added

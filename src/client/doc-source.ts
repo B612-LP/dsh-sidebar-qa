@@ -81,6 +81,29 @@ export function docQuoteLabel(doc: SidebarqaDocSource): string {
   return `${name} L${startLine}-${endLine}`
 }
 
+/**
+ * The composer-insert header for a document quote: better-sidebar's `headerOf`
+ * shape (`rel`, `rel:N`, `rel:N-M`) so an insert built by either plugin reads
+ * the same way in the draft. Differs from {@link docQuoteLabel}, whose `L` form
+ * is the ask surface's identity label.
+ */
+export function docInsertHeader(doc: SidebarqaDocSource): string {
+  const rel = docHeaderPath(doc)
+  const { startLine, endLine } = doc
+  if (startLine === undefined) return rel
+  if (endLine === undefined || endLine === startLine) return `${rel}:${startLine}`
+  return `${rel}:${startLine}-${endLine}`
+}
+
+/**
+ * The composer payload for a document quote: the source header line, then the
+ * raw selection. quote-draft's blockquote pass wraps both lines, so the draft
+ * keeps the file reference AND the text as one quote.
+ */
+export function docInsertText(doc: SidebarqaDocSource, text: string): string {
+  return `${docInsertHeader(doc)}\n${text}`
+}
+
 /** 1-based source line of a character offset. */
 function lineAt(source: string, at: number): number {
   let line = 1

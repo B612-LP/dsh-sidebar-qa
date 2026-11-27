@@ -40,10 +40,11 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
   // conditional call. Both handlers are plain closures on purpose — wrapping
   // them in useCallback would sit after the return and break the hook order.
   //
-  // A DOCUMENT selection (better-sidebar's editor pane) renders ONLY 「提问」,
-  // anchored BELOW the selection: better-sidebar draws its own
-  // 添加到对话/插入引用 bar above the selection, so duplicating that button
-  // here would stack two identical actions on one selection.
+  // Both surfaces render the same two buttons. On a document selection
+  // better-sidebar draws its own insert bar ABOVE the selection, so the two
+  // add buttons coexist by design; this bar anchors BELOW the selection and is
+  // self-sufficient — the doc quote's composer text carries `path:lines` so it
+  // stays locatable without better-sidebar's chip builder.
   const { rect, text, kind, anchorKey, sessionId, doc } = selection
   const isDoc = doc !== undefined
   const left = rect.left + rect.width / 2
@@ -79,17 +80,15 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
 
   return (
     <div className={css.popover} style={{ left, top }}>
-      {!isDoc && (
-        <button
-          type="button"
-          className={`${css.action} ${css.secondary}`}
-          onMouseDown={keepSelection}
-          onMouseUp={keepSelection}
-          onClick={fire(add)}
-        >
-          {t('askAddToConversation')}
-        </button>
-      )}
+      <button
+        type="button"
+        className={`${css.action} ${css.secondary}`}
+        onMouseDown={keepSelection}
+        onMouseUp={keepSelection}
+        onClick={fire(add)}
+      >
+        {t('askAddToConversation')}
+      </button>
       <button
         type="button"
         className={`${css.action} ${css.primary}`}

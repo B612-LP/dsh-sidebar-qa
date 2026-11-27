@@ -28,6 +28,7 @@ import { HistoryPanel } from './HistoryPanel.tsx'
 import { SelectionPopover } from './SelectionPopover.tsx'
 import { createSelectionController } from './selection.ts'
 import { createDocTools } from './doc-tools.ts'
+import { docInsertText } from './doc-source.ts'
 import { attachLocale, en, LOCALE_NS, t, zh } from './locales.ts'
 import { iconOf } from './host-primitives.ts'
 import { insertQuoteIntoComposerDeferred } from './draft-insert.ts'
@@ -192,7 +193,11 @@ export function apply(ctx: Context): void {
   // yet, and because `uiWorkspace.openSession` refuses an id the controller cannot
   // resolve — both of which the next frame can cure.
   const onAddToConversation = (quote: PendingQuote, sessionId: string): boolean => {
-    insertQuoteIntoComposerDeferred(ctx, sessionId, quote.text)
+    // A document quote carries its source with it: the composer text is headed
+    // by `rel:N[-M]` (better-sidebar's insert shape) so the quote stays
+    // locatable once it lands in the draft.
+    const text = quote.doc !== undefined ? docInsertText(quote.doc, quote.text) : quote.text
+    insertQuoteIntoComposerDeferred(ctx, sessionId, text)
     return true
   }
 

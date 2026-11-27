@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   docHeaderPath,
+  docInsertHeader,
+  docInsertText,
   docQuoteLabel,
   linesOfSelection,
   matchDocTab,
@@ -58,6 +60,19 @@ describe('docQuoteLabel', () => {
 
   it('renders a range label', () => {
     expect(docQuoteLabel({ path: '/w/a/one.ts', startLine: 12, endLine: 15 })).toBe('one.ts L12-15')
+  })
+})
+
+describe('docInsertHeader / docInsertText', () => {
+  it('renders the better-sidebar insert header shapes', () => {
+    expect(docInsertHeader({ path: '/w/a/src/one.ts', cwd: '/w/a' })).toBe('src/one.ts')
+    expect(docInsertHeader({ path: '/w/a/one.ts', cwd: '/w/a', startLine: 12, endLine: 12 })).toBe('one.ts:12')
+    expect(docInsertHeader({ path: '/w/a/one.ts', cwd: '/w/a', startLine: 12, endLine: 15 })).toBe('one.ts:12-15')
+  })
+
+  it('heads the insert text with the header line', () => {
+    expect(docInsertText({ path: '/w/a/one.ts', cwd: '/w/a', startLine: 3, endLine: 4 }, 'body')).toBe('one.ts:3-4\nbody')
+    expect(docInsertText({ path: '/w/a/one.ts', cwd: '/w/a' }, 'body')).toBe('one.ts\nbody')
   })
 })
 
