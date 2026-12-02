@@ -32,6 +32,8 @@ describe('direct answer host and frames', () => {
 
   it('streams only bare model input and emits ordered frames and terminal failure', async () => {
     const stream = vi.fn(async function* (_options: unknown) {
+      yield { type: 'reasoning-delta', index: 0, text: '思考' }
+      yield { type: 'reasoning-delta', index: 0, text: '' }
       yield { type: 'text-delta', index: 0, text: '答' }
       yield { type: 'usage', usage: { inputTokens: 5, outputTokens: 2 } }
       yield { type: 'finish', reason: { kind: 'error', failure: { message: 'provider failed' } } }
@@ -40,7 +42,7 @@ describe('direct answer host and frames', () => {
     const request = parseDirectAnswerRequest(payload)
     const frames = []
     for await (const frame of directAnswerFrames({ stream } as unknown as SidebarqaLlmService, request, signal)) frames.push(frame)
-    expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'delta', text: '答' }, { type: 'usage', usage: { inputTokens: 5, outputTokens: 2 } }, { type: 'end', failure: 'provider failed' }])
+    expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'reasoning-delta', text: '思考' }, { type: 'delta', text: '答' }, { type: 'usage', usage: { inputTokens: 5, outputTokens: 2 } }, { type: 'end', failure: 'provider failed' }])
     expect(stream).toHaveBeenCalledOnce()
     const options = stream.mock.calls[0]?.[0] as unknown as Record<string, unknown>
     expect(options).toMatchObject({ provider: 'p', model: 'm', signal })
@@ -64,6 +66,7 @@ describe('direct answer host and frames', () => {
 
   it('round-trips lines and sanitizes untrusted usage', () => {
     expect(parseAnswerFrame(encodeAnswerFrame({ type: 'delta', text: '多\n行' }))).toEqual({ type: 'delta', text: '多\n行' })
+    expect(parseAnswerFrame(encodeAnswerFrame({ type: 'reasoning-delta', text: '思\n考' }))).toEqual({ type: 'reasoning-delta', text: '思\n考' })
     expect(splitAnswerLines('one\ntwo\npartial')).toEqual({ lines: ['one', 'two'], rest: 'partial' })
     expect(parseAnswerFrame('{"type":"usage","usage":{"inputTokens":3,"outputTokens":"9","extra":7}}')).toEqual({ type: 'usage', usage: { inputTokens: 3 } })
     expect(() => parseAnswerFrame('{"type":"unknown"}')).toThrow()
@@ -74,12 +77,12 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('answer stream client', () => {
   it('decodes UTF-8 and NDJSON split across arbitrary chunks', async () => {
-    const bytes = new TextEncoder().encode('{"type":"start","model":"p/m"}\n{"type":"delta","text":"你好"}\n{"type":"end"}\n')
+    const bytes = new TextEncoder().encode('{"type":"start","model":"p/m"}\n{"type":"reasoning-delta","text":"思考"}\n{"type":"delta","text":"你好"}\n{"type":"end"}\n')
     const body = new ReadableStream({ start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close() } })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200 })))
     const frames: unknown[] = []
     await sidebarqaApi.answer(payload as Parameters<typeof sidebarqaApi.answer>[0], frame => frames.push(frame))
-    expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'delta', text: '你好' }, { type: 'end' }])
+    expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'reasoning-delta', text: '思考' }, { type: 'delta', text: '你好' }, { type: 'end' }])
   })
 
   it('rejects a truncated stream that reaches EOF without an end frame', async () => {

@@ -72,8 +72,11 @@ const LIVE_ROW_SEQ = Number.MAX_SAFE_INTEGER
 interface DirectLive {
   threadId: string
   text: string
+  reasoning: string
   running: boolean
 }
+
+type PanelTranscriptRow = TranscriptRow & { reasoning?: string }
 
 export function AskPanel(props: AskPanelProps) {
   const { ctx, scope, visible, store, sidebar } = props
@@ -261,16 +264,18 @@ export function AskPanel(props: AskPanelProps) {
   // The DIRECT transcript rows are the thread's stored turns plus the live
   // answer while it streams (the orchestrator appends the finished turn to the
   // store, which is what makes the live row go away).
-  const directRows = useMemo<TranscriptRow[]>(() => {
+  const directRows = useMemo<PanelTranscriptRow[]>(() => {
     if (directThread === null) return []
-    const rows: TranscriptRow[] = directThread.messages.map((message, index) => ({
+    const rows: PanelTranscriptRow[] = directThread.messages.map((message, index) => ({
       role: message.role,
       text: message.text,
       seq: index + 1,
+      ...message.reasoning === undefined ? {} : { reasoning: message.reasoning },
       ...message.failure === undefined ? {} : { failure: message.failure },
     }))
-    if (directLive !== null && directLive.threadId === directThread.id && directLive.running && directLive.text !== '') {
-      rows.push({ role: 'assistant', text: directLive.text, seq: LIVE_ROW_SEQ, live: true })
+    if (directLive !== null && directLive.threadId === directThread.id && directLive.running && rows.at(-1)?.role !== 'assistant' && (directLive.text !== '' || directLive.reasoning.trim() !== '')) {
+      // Keep the live row's key when it settles so an expanded disclosure stays open.
+      rows.push({ role: 'assistant', text: directLive.text, reasoning: directLive.reasoning, seq: rows.length + 1, live: true })
     }
     return rows
   }, [directThread, directLive])
@@ -509,15 +514,19 @@ export function AskPanel(props: AskPanelProps) {
               // The thread exists from here on: select it so the transcript
               // (the stored user turn + the live answer) is what is on screen.
               setActiveChildId(event.threadId)
-              setDirectLive({ threadId: event.threadId, text: '', running: true })
+              setDirectLive({ threadId: event.threadId, text: '', reasoning: '', running: true })
             } else if (event.type === 'attempt') {
               // Also the parent-model fallback's restart: the live text resets.
-              setDirectLive({ threadId: event.threadId, text: '', running: true })
+              setDirectLive({ threadId: event.threadId, text: '', reasoning: '', running: true })
               setPhase('answering')
             } else if (event.type === 'delta') {
               setDirectLive(prev => prev === null || prev.threadId !== event.threadId
                 ? prev
                 : { ...prev, text: prev.text + event.text })
+            } else if (event.type === 'reasoning-delta') {
+              setDirectLive(prev => prev === null || prev.threadId !== event.threadId
+                ? prev
+                : { ...prev, reasoning: prev.reasoning + event.text })
             }
           },
         )
@@ -804,7 +813,7 @@ function Transcript({
   hasOlder,
   labels,
 }: {
-  rows: readonly TranscriptRow[]
+  rows: readonly PanelTranscriptRow[]
   running: boolean
   /** Identity-stable per locale (see the AskPanel memo). */
   labels: MarkdownLabels
@@ -835,6 +844,7 @@ function Transcript({
               ? <UserRow text={row.text} />
               : <AssistantRow
                   text={row.text}
+                  reasoning={row.reasoning}
                   streaming={streaming}
                   {...row.failure === undefined ? {} : { failure: row.failure }}
                   labels={labels}
@@ -850,8 +860,9 @@ function Transcript({
 /** One assistant message: raw markdown, no card (mirrors the main conversation).
  *  A failed/aborted attempt also carries its reason, and may still show the
  *  partial text the model produced before it failed. */
-function AssistantRow({ text, streaming, failure, labels }: {
+function AssistantRow({ text, reasoning, streaming, failure, labels }: {
   text: string
+  reasoning?: string | undefined
   streaming: boolean
   failure?: string
   /** Identity-stable per locale (see the AskPanel memo). */
@@ -860,6 +871,14 @@ function AssistantRow({ text, streaming, failure, labels }: {
   return (
     <div className={css.assistantRow}>
       <div className={css.assistantColumn}>
+        {reasoning !== undefined && reasoning.trim() !== '' && (
+          <details className={css.reasoning}>
+            <summary>{t(streaming && text === '' ? 'askReasoningActive' : 'askReasoning')}</summary>
+            <div className={css.reasoningText}>
+              <MarkdownText text={reasoning} streaming={streaming} labels={labels} />
+            </div>
+          </details>
+        )}
         {failure !== undefined && (
           <div className={css.turnFailure}>{t('askTurnFailed', { detail: failure })}</div>
         )}

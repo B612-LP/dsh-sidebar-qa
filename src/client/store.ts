@@ -25,6 +25,8 @@ const DIRECT_THREADS_STORAGE_KEY = 'dsh-sidebar-qa:direct'
 export interface DirectThreadMessage {
   role: 'user' | 'assistant'
   text: string
+  /** Assistant reasoning, stored separately from the answer and never replayed as text. */
+  reasoning?: string
   /** Why an assistant turn did not complete (kept so the transcript can show it). */
   failure?: string
 }
@@ -32,7 +34,7 @@ export interface DirectThreadMessage {
 /**
  * A 直答 thread: the whole multi-turn sidebar Q&A asked from one parent
  * session through the direct channel. Local-only by design — the model sees
- * `messages` verbatim on every turn, so the thread IS the context.
+ * the successful turns' role and text on every turn; reasoning stays local.
  */
 export interface SidebarqaDirectThread {
   id: string
@@ -136,6 +138,7 @@ function loadDirectThreads(): Record<string, SidebarqaDirectThread> {
           messages.push({
             role: turn.role,
             text: turn.text,
+            ...(turn.role === 'assistant' && typeof turn.reasoning === 'string' && turn.reasoning !== '' ? { reasoning: turn.reasoning } : {}),
             ...(typeof turn.failure === 'string' && turn.failure !== '' ? { failure: turn.failure } : {}),
           })
         }

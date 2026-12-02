@@ -1,6 +1,6 @@
 {
   "id": "dsh-external/dsh-sidebar-qa",
-  "version": "1.2.3-b612.9",
+  "version": "1.2.3-b612.10",
   "main": "./lib/index.js",
   "description": "划词侧栏追问：默认轻量直答，需要工具时可选独立会话。",
   "engines": {

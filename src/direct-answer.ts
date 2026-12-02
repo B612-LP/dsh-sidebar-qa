@@ -157,6 +157,8 @@ export async function* directAnswerFrames(
     for await (const chunk of stream) {
       if (chunk.type === 'text-delta') {
         if (chunk.text !== '') yield { type: 'delta', text: chunk.text }
+      } else if (chunk.type === 'reasoning-delta') {
+        if (chunk.text !== '') yield { type: 'reasoning-delta', text: chunk.text }
       } else if (chunk.type === 'usage') {
         yield { type: 'usage', usage: normalizeAnswerUsage(chunk.usage) as SidebarqaAnswerUsage }
       } else if (chunk.type === 'finish') {

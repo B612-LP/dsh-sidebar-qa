@@ -30,6 +30,8 @@ export type SidebarqaAnswerFrame =
   | { type: 'start'; model: string }
   /** One assistant text delta (concatenate in order). */
   | { type: 'delta'; text: string }
+  /** One assistant reasoning delta, separate from answer text. */
+  | { type: 'reasoning-delta'; text: string }
   /** Usage as reported by the adapter; may arrive more than once, the last one wins. */
   | { type: 'usage'; usage: SidebarqaAnswerUsage }
   /** Terminal frame, always the last line. `failure` is set when the answer did not complete. */
@@ -58,6 +60,8 @@ export function parseAnswerFrame(line: string): SidebarqaAnswerFrame | undefined
       return { type: 'start', model: typeof record.model === 'string' ? record.model : '' }
     case 'delta':
       return { type: 'delta', text: typeof record.text === 'string' ? record.text : '' }
+    case 'reasoning-delta':
+      return { type: 'reasoning-delta', text: typeof record.text === 'string' ? record.text : '' }
     case 'usage':
       return { type: 'usage', usage: normalizeAnswerUsage(record.usage) }
     case 'end':

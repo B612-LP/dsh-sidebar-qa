@@ -124,6 +124,25 @@
   max-width: 100%;
 }
 
+.reasoning {
+  max-width: 100%;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.reasoning summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.reasoningText {
+  margin: 6px 0 0 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--dsw-alias-border-l2);
+  overflow-wrap: anywhere;
+}
+
 /* One failed/aborted attempt inside the transcript: the reason, above the
    partial markdown the model managed to produce before it failed. */
 .turnFailure {

@@ -82,6 +82,73 @@ describe('direct multi-turn orchestration', () => {
     expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'partial', failure: 'interrupted' })
   })
 
+  it('keeps reasoning separate through events, persistence and subsequent turns', async () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) })
+    const store = createSidebarqaStore()
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
+      onFrame({ type: 'reasoning-delta', text: '思' }); onFrame({ type: 'reasoning-delta', text: '考' })
+      onFrame({ type: 'delta', text: 'answer' }); onFrame({ type: 'end' })
+    })
+    const events: unknown[] = []
+    const first = await askDirect(ctx, store, config, input, event => events.push(event))
+    expect(events).toContainEqual({ type: 'reasoning-delta', threadId: first.threadId, text: '思' })
+    const restored = createSidebarqaStore()
+    expect(restored.directThreadOf(first.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'answer', reasoning: '思考' })
+    await askDirect(ctx, restored, config, { ...input, threadId: first.threadId, question: 'next' })
+    const sent = vi.mocked(sidebarqaApi.answer).mock.calls[1]![0].messages
+    expect(sent[1]).toEqual({ role: 'assistant', text: 'answer' })
+    expect(JSON.stringify(sent)).not.toContain('思考')
+  })
+
+  it('reports reasoning-only successful streams as failures without fallback', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
+      onFrame({ type: 'reasoning-delta', text: 'thought' }); onFrame({ type: 'end' })
+    })
+    const result = await askDirect(ctx, store, config, input)
+    expect(result.failure).toBe('answer stream completed without answer text')
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: '', reasoning: 'thought', failure: result.failure })
+  })
+
+  it('retries a successful empty answer only when no reasoning was emitted', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'end' }) })
+      .mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'delta', text: 'retry' }); onFrame({ type: 'end' }) })
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = await askDirect(ctx, store, config, input)
+      expect(result.modelFallback).toBe(true)
+      expect(result.failure).toBeUndefined()
+      expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'retry' })
+    } finally { warning.mockRestore() }
+  })
+
+  it('reports an empty answer when fallback is unavailable', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'delta', text: '  ' }); onFrame({ type: 'end' }) })
+    const result = await askDirect(ctx, store, config, input)
+    expect(result.failure).toBe('answer stream completed without answer text')
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toMatchObject({ text: '  ', failure: result.failure })
+  })
+
+  it('retains failed reasoning without falling back or replaying it', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
+      onFrame({ type: 'reasoning-delta', text: 'partial thought' }); onFrame({ type: 'end', failure: 'interrupted' })
+    })
+    const first = await askDirect(ctx, store, config, input)
+    expect(first.failure).toBe('interrupted')
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(first.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: '', reasoning: 'partial thought', failure: 'interrupted' })
+    await askDirect(ctx, store, config, { ...input, threadId: first.threadId, question: 'next' })
+    expect(JSON.stringify(vi.mocked(sidebarqaApi.answer).mock.calls[1]![0].messages)).not.toContain('partial thought')
+  })
+
   it('does not replay a failed assistant response in the next turn', async () => {
     const store = createSidebarqaStore()
     vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
@@ -143,6 +210,17 @@ describe('direct multi-turn orchestration', () => {
     expect(store.getSnapshot()).toBe(before)
     expect(sidebarqaApi.answer).not.toHaveBeenCalled()
     expect(currentModelOf).not.toHaveBeenCalled()
+  })
+
+  it('loads old stored turns and ignores malformed reasoning', () => {
+    const stored = { old: { id: 'old', parentSessionId: 'main', title: 'old', messages: [
+      { role: 'assistant', text: 'legacy' }, { role: 'assistant', text: 'bad', reasoning: 5 },
+      { role: 'user', text: 'question', reasoning: 'not assistant' },
+    ], createdAt: 1, updatedAt: 1 } }
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'dsh-sidebar-qa:direct' ? JSON.stringify(stored) : null, setItem: () => {} })
+    expect(createSidebarqaStore().directThreadOf('old')?.messages).toEqual([
+      { role: 'assistant', text: 'legacy' }, { role: 'assistant', text: 'bad' }, { role: 'user', text: 'question' },
+    ])
   })
 
   it('persists direct threads and removes their subtree without disturbing other threads', () => {

@@ -42,14 +42,16 @@ export interface DirectAskInput {
 
 /**
  * Progress events for the panel, in order:
- * `thread` → `user` → `attempt` → `delta`* → (`attempt` → `delta`*)? — the
- * second `attempt` means the parent-model fallback kicked in (reset live text).
+ * `thread` → `user` → `attempt` → (`delta` | `reasoning-delta`)*.
+ * A second `attempt` signals fallback and resets both live text and reasoning;
+ * fallback is permitted only before either channel has produced output.
  */
 export type DirectAskEvent =
   | { type: 'thread'; threadId: string; title: string }
   | { type: 'user'; threadId: string; text: string }
   | { type: 'attempt'; threadId: string; attempt: number; model: string }
   | { type: 'delta'; threadId: string; text: string }
+  | { type: 'reasoning-delta'; threadId: string; text: string }
 
 /** Result of one direct ask. */
 export interface DirectAskResult {
@@ -178,10 +180,12 @@ export async function askDirect(
 
   // ── stream (one parent-model retry on outright failure) ──────────────────
   let text = ''
+  let reasoning = ''
   let failure: string | undefined
   let modelFallback = false
   for (let attempt = 1; ; attempt += 1) {
     text = ''
+    reasoning = ''
     failure = undefined
     onEvent?.({ type: 'attempt', threadId: id, attempt, model: `${selection.provider}/${selection.model}` })
     try {
@@ -191,6 +195,9 @@ export async function askDirect(
           if (frame.type === 'delta') {
             text += frame.text
             onEvent?.({ type: 'delta', threadId: id, text: frame.text })
+          } else if (frame.type === 'reasoning-delta') {
+            reasoning += frame.text
+            onEvent?.({ type: 'reasoning-delta', threadId: id, text: frame.text })
           } else if (frame.type === 'end' && frame.failure !== undefined) {
             failure = frame.failure
           }
@@ -200,9 +207,10 @@ export async function askDirect(
     } catch (error) {
       failure = signal?.aborted ? 'aborted' : error instanceof Error ? error.message : String(error)
     }
+    if (failure === undefined && text.trim() === '') failure = 'answer stream completed without answer text'
     if (failure === undefined) break
     const parent = currentModelOf(ctx, parentSessionId)
-    if (attempt === 1 && text === '' && input.modelOverride === undefined && !signal?.aborted
+    if (attempt === 1 && text.trim() === '' && reasoning === '' && input.modelOverride === undefined && !signal?.aborted
       && parent !== undefined && (parent.provider !== selection.provider || parent.model !== selection.model)) {
       console.warn('[dsh-sidebar-qa] direct answer model failed, retrying with the parent model:', failure)
       try {
@@ -217,7 +225,7 @@ export async function askDirect(
     }
     break
   }
-  store.appendDirectMessages(id, [{ role: 'assistant', text, ...(failure === undefined ? {} : { failure }) }])
+  store.appendDirectMessages(id, [{ role: 'assistant', text, ...(reasoning === '' ? {} : { reasoning }), ...(failure === undefined ? {} : { failure }) }])
   return {
     threadId: id,
     parentSessionId,

@@ -50,6 +50,8 @@ export const zh = {
   askComposerPlaceholder: '继续追问…（Enter 发送，Shift+Enter 换行）',
   askSend: '发送',
   askGenerating: '生成中…',
+  askReasoning: '思考过程',
+  askReasoningActive: '思考中…',
   /** Native sidebar guide entry: what the 追问 capsule opens. */
   askGuideDesc: '划词提问直接得到回答，不开新对话；需要工具时再切到「会话」。',
   askSeedDivider: '↑ 上方为主对话历史',
@@ -184,6 +186,8 @@ export const en: Record<CopyKey, string> = {
   askComposerPlaceholder: 'Ask a follow-up… (Enter to send, Shift+Enter for a new line)',
   askSend: 'Send',
   askGenerating: 'Generating…',
+  askReasoning: 'Reasoning',
+  askReasoningActive: 'Thinking…',
   askGuideDesc: 'Ask about selected text and get a direct answer — no new conversation; switch to "Session" when tools are needed.',
   askSeedDivider: '↑ Inherited main-conversation history',
   askSeedDividerMore: '↑ Inherited main-conversation history — scroll up to load more',
