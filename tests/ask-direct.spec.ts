@@ -79,22 +79,20 @@ describe('direct multi-turn orchestration', () => {
     expect(store.childrenOf('main')).toEqual([first.threadId])
   })
 
-  it('retries a failed answer once with the parent model and stores only the final attempt', async () => {
+  it('preserves a configured model failure without retrying the parent', async () => {
     const store = createSidebarqaStore()
     vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
     vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
-      onFrame({ type: 'end', failure: 'failed' })
-    }).mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'delta', text: 'recovered' }); onFrame({ type: 'end' }) })
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const events: string[] = []
-      const result = await askDirect(ctx, store, config, input, e => events.push(e.type))
-      expect(result).toMatchObject({ modelFallback: true, acceptedSelection: { provider: 'parent', model: 'pm', reasoningEffort: 'high' } })
-      expect(sidebarqaApi.answer).toHaveBeenCalledTimes(2)
-      expect(vi.mocked(sidebarqaApi.answer).mock.calls[1]![0]).toMatchObject({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
-      expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'recovered' })
-      expect(events).toEqual(['thread', 'user', 'attempt', 'attempt', 'delta'])
-    } finally { warning.mockRestore() }
+      onFrame({ type: 'end', failure: 'model failure detail' })
+    })
+    const events: string[] = []
+    const result = await askDirect(ctx, store, config, input, e => events.push(e.type))
+    expect(result.failure).toBe('model failure detail')
+    expect(result.modelFallback).toBeUndefined()
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject({ provider: config.answerProvider, model: config.answerModel })
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: '', failure: 'model failure detail' })
+    expect(events).toEqual(['thread', 'user', 'attempt'])
   })
 
   it('preserves partial output on failure and does not fall back from an explicit pick', async () => {
@@ -151,18 +149,15 @@ describe('direct multi-turn orchestration', () => {
     expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: '', reasoning: 'thought', failure: result.failure })
   })
 
-  it('retries a successful empty answer only when no reasoning was emitted', async () => {
+  it('reports a successful empty answer without retrying the parent', async () => {
     const store = createSidebarqaStore()
     vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
     vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'end' }) })
-      .mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'delta', text: 'retry' }); onFrame({ type: 'end' }) })
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const result = await askDirect(ctx, store, config, input)
-      expect(result.modelFallback).toBe(true)
-      expect(result.failure).toBeUndefined()
-      expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'retry' })
-    } finally { warning.mockRestore() }
+    const result = await askDirect(ctx, store, config, input)
+    expect(result.modelFallback).toBeUndefined()
+    expect(result.failure).toBe('answer stream completed without answer text')
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: '', failure: result.failure })
   })
 
   it('reports an empty answer when fallback is unavailable', async () => {

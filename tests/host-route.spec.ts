@@ -298,8 +298,8 @@ describe('compressed context route and degradation', () => {
 })
 
 /** Build the minimal host context `apply` needs, and capture its one route. */
-function mount(faces: HostFaces): (headers: Record<string, string>, method?: string, payload?: object) => Promise<FakeResponse> {
-  let handler: ((req: unknown, res: unknown) => Promise<void>) | undefined
+function mount(faces: HostFaces): (headers: Record<string, string>, method?: string, payload?: object, peer?: unknown) => Promise<FakeResponse> {
+  let handler: ((req: unknown, res: unknown, peer?: unknown) => Promise<void>) | undefined
   const ctx = {
     get: (name: string) => {
       if (name === 'webStartup') return faces.webStartup
@@ -308,8 +308,9 @@ function mount(faces: HostFaces): (headers: Record<string, string>, method?: str
     },
     loader: { entries: () => faces.loaderEntries ?? [] },
     webServer: {
-      register: (route: { handler: (req: never, res: never) => Promise<void> }) => {
-        handler = route.handler as unknown as (req: unknown, res: unknown) => Promise<void>
+      register: (route: { auth?: string; handler: (req: never, res: never, peer?: never) => Promise<void> }) => {
+        expect(route.auth).toBe('required')
+        handler = route.handler as unknown as (req: unknown, res: unknown, peer?: unknown) => Promise<void>
         return () => {}
       },
       host: faces.host,
@@ -326,13 +327,30 @@ function mount(faces: HostFaces): (headers: Record<string, string>, method?: str
   } as unknown as Context
 
   apply(ctx, faces.config)
-  return async (headers, method, payload) => {
+  return async (headers, method, payload, peer) => {
     if (handler === undefined) throw new Error('the plugin mounted no /sidebarqa/api route')
     const response = fakeResponse()
-    await handler(fakeRequest(headers, method, payload), response)
+    await handler(fakeRequest(headers, method, payload), response, peer)
     return response
   }
 }
+
+describe('/sidebarqa/api host peer admission', () => {
+  it('uses an owner peer supplied by the host even when the legacy fence lacks the proxy authority', async () => {
+    const call = mount({ webStartup: { trustedHosts: [] } })
+    expect((await call({ host: 'proxy.example:8443' }, 'config', {}, { principal: { kind: 'owner' } })).statusCode).toBe(200)
+  })
+
+  it.each([{ principal: { kind: 'guest' } }, {}, null])('rejects a present non-owner or malformed peer without legacy fallback', async peer => {
+    const call = mount({})
+    expect((await call({ host: '127.0.0.1' }, 'config', {}, peer)).statusCode).toBe(403)
+  })
+
+  it('never derives a peer from request headers or body', async () => {
+    const call = mount({ webStartup: { trustedHosts: [] } })
+    expect((await call({ host: 'evil.example', 'x-peer': 'owner' }, 'config', { peer: { principal: { kind: 'owner' } } })).statusCode).toBe(403)
+  })
+})
 
 describe('/sidebarqa/api trust fence wiring (DSH >= 0.2.1)', () => {
   it('accepts a trusted authority read from webStartup', async () => {

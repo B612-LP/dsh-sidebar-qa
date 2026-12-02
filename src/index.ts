@@ -16,8 +16,8 @@
  * the active DSH language and the host picks the matching prompt bundle. An
  * absent field means 'zh' — a pre-i18n client keeps today's exact behavior.
  *
- * The route passes the same browser-trust fence as the /api gateway
- * (Host-header loopback or the connection row's `trustedHosts`).
+ * Current WebServer authenticates the route and passes its admitted peer.
+ * Older hosts without peer admission retain the legacy browser-trust fence.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Context } from './context-types.ts'
@@ -634,8 +634,12 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/sidebarqa/api',
-    handler: async (req, res) => {
-      if (!fence(req)) {
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      // The third argument is supplied by WebServer after source and credential
+      // admission, never by request headers or body. Older hosts supply no peer.
+      // A present non-owner peer is refused, never downgraded to the old fence.
+      if (peer !== undefined ? peer?.principal?.kind !== 'owner' : !fence(req)) {
         writeJson(res, 403, { ok: false, error: { code: 'forbidden', message: 'forbidden' } })
         return
       }

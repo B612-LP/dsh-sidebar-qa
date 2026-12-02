@@ -39,7 +39,14 @@ import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
 export interface SidebarqaWebRoute {
   kind: 'exact' | 'prefix'
   path: string
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  /** Current WebServer authenticates required routes and supplies the admitted peer. */
+  auth?: 'required'
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: SidebarqaPeer) => void | Promise<void>
+}
+
+/** Only WebServer may supply this argument; it is never parsed from request data. */
+export interface SidebarqaPeer {
+  readonly principal: { readonly kind: string }
 }
 
 /** The webServer service face this plugin uses. */

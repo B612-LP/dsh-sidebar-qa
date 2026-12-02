@@ -14,9 +14,7 @@
  * has no session to fork here, so it degrades to `compressed` and the result
  * says so (`strategy`) — the panel surfaces it instead of hiding the loss.
  *
- * Model fallback mirrors the session channel: when the configured answer model
- * fails outright on the first attempt and the user did not pick a model, the
- * parent session's model gets one retry.
+ * The selected model is attempted once; failures are retained for the panel.
  */
 import type { Context, SidebarqaModelSelection } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
@@ -37,15 +35,13 @@ export interface DirectAskInput {
   /** The selection the question is about; null (or empty text) = a plain question. */
   quote: PendingQuote | null
   question: string
-  /** Model picked in the panel for this ask (disables the parent-model fallback). */
+  /** Model picked in the panel for this ask. */
   modelOverride?: SidebarqaModelSelection
 }
 
 /**
  * Progress events for the panel, in order:
  * `thread` → `user` → `attempt` → (`delta` | `reasoning-delta`)*.
- * A second `attempt` signals fallback and resets both live text and reasoning;
- * fallback is permitted only before either channel has produced output.
  */
 export type DirectAskEvent =
   | { type: 'thread'; threadId: string; title: string }
@@ -143,7 +139,7 @@ export async function askDirect(
       ? docQuoteLabel(quote.doc)
       : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
 
-  let selection = answerSelection(config,
+  const selection = answerSelection(config,
     config.answerModelSource === 'parent' && input.modelOverride === undefined ? currentModelOf(ctx, parentSessionId) : undefined,
     input.modelOverride)
   if (selection.provider === '' || selection.model === '') {
@@ -174,77 +170,52 @@ export async function askDirect(
       .map(({ role, text }) => ({ role, text }))
   }
   const messages: AnswerRequest['messages'] = [...previous, { role: 'user', text: userText }]
-  let payload = answerRequest(selection, locale, messages)
+  const payload = answerRequest(selection, locale, messages)
   if (threadId === null) id = store.createDirectThread(parentSessionId, title).id
   onEvent?.({ type: 'thread', threadId: id, title: store.directThreadOf(id)?.title ?? '' })
   store.appendDirectMessages(id, [{ role: 'user', text: userText }])
   onEvent?.({ type: 'user', threadId: id, text: userText })
 
-  // ── stream (one parent-model retry on outright failure) ──────────────────
+  // ── stream (only the selected model) ────────────────────────────────────
   let text = ''
   let reasoning = ''
   let failure: string | undefined
-  let modelFallback = false
-  for (let attempt = 1; ; attempt += 1) {
-    text = ''
-    reasoning = ''
-    failure = undefined
-    let routeFailure = false
-    onEvent?.({ type: 'attempt', threadId: id, attempt, model: `${selection.provider}/${selection.model}` })
-    try {
-      await sidebarqaApi.answer(
-        payload,
-        frame => {
-          if (frame.type === 'delta') {
-            text += frame.text
-            onEvent?.({ type: 'delta', threadId: id, text: frame.text })
-          } else if (frame.type === 'reasoning-delta') {
-            reasoning += frame.text
-            onEvent?.({ type: 'reasoning-delta', threadId: id, text: frame.text })
-          } else if (frame.type === 'end' && frame.failure !== undefined) {
-            failure = frame.failure
-          }
-        },
-        signal,
-      )
-    } catch (error) {
-      if (signal?.aborted) {
-        failure = 'aborted'
-      } else if (error instanceof SidebarqaApiError && ['forbidden', 'http', 'network', 'protocol'].includes(error.code)) {
-        routeFailure = true
-        failure = error.code === 'forbidden' ? 'Answer request denied (403).'
-          : error.code === 'http' ? 'Answer request rejected by the server.'
-            : error.code === 'network' ? 'Answer request failed due to a network error.'
-              : 'Answer response failed a protocol check.'
-      } else {
-        failure = error instanceof Error ? error.message : String(error)
-      }
+  onEvent?.({ type: 'attempt', threadId: id, attempt: 1, model: `${selection.provider}/${selection.model}` })
+  try {
+    await sidebarqaApi.answer(
+      payload,
+      frame => {
+        if (frame.type === 'delta') {
+          text += frame.text
+          onEvent?.({ type: 'delta', threadId: id, text: frame.text })
+        } else if (frame.type === 'reasoning-delta') {
+          reasoning += frame.text
+          onEvent?.({ type: 'reasoning-delta', threadId: id, text: frame.text })
+        } else if (frame.type === 'end' && frame.failure !== undefined) {
+          failure = frame.failure
+        }
+      },
+      signal,
+    )
+  } catch (error) {
+    if (signal?.aborted) {
+      failure = 'aborted'
+    } else if (error instanceof SidebarqaApiError && ['forbidden', 'http', 'network', 'protocol'].includes(error.code)) {
+      failure = error.code === 'forbidden' ? 'Answer request denied (403).'
+        : error.code === 'http' ? 'Answer request rejected by the server.'
+          : error.code === 'network' ? 'Answer request failed due to a network error.'
+            : 'Answer response failed a protocol check.'
+    } else {
+      failure = error instanceof Error ? error.message : String(error)
     }
-    if (failure === undefined && text.trim() === '') failure = 'answer stream completed without answer text'
-    if (failure === undefined) break
-    const parent = currentModelOf(ctx, parentSessionId)
-    if (attempt === 1 && !routeFailure && text.trim() === '' && reasoning === '' && input.modelOverride === undefined && config.answerModelSource !== 'parent' && !signal?.aborted
-      && parent !== undefined && (parent.provider !== selection.provider || parent.model !== selection.model)) {
-      console.warn('[dsh-sidebar-qa] direct answer model failed, retrying with the parent model')
-      try {
-        payload = answerRequest(parent, locale, messages)
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error)
-        break
-      }
-      selection = { ...parent }
-      modelFallback = true
-      continue
-    }
-    break
   }
+  if (failure === undefined && text.trim() === '') failure = 'answer stream completed without answer text'
   store.appendDirectMessages(id, [{ role: 'assistant', text, ...(reasoning === '' ? {} : { reasoning }), ...(failure === undefined ? {} : { failure }) }])
   return {
     threadId: id,
     parentSessionId,
     strategy,
     degraded,
-    ...(modelFallback ? { modelFallback, acceptedSelection: selection } : {}),
     ...(failure === undefined ? {} : { failure }),
   }
 }
