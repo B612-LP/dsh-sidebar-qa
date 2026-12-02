@@ -75,6 +75,16 @@ export function historyStrategyOptions(): readonly ConfigFieldOption[] {
   ]
 }
 
+/** The two answer channels shown as a dropdown (mirror of the host union).
+ *  `direct` = one bare model call, no session; `session` = a real follow-up
+ *  conversation. A FUNCTION for the same reason as {@link historyStrategyOptions}. */
+export function answerChannelOptions(): readonly ConfigFieldOption[] {
+  return [
+    { value: 'direct', label: t('channelDirect') },
+    { value: 'session', label: t('channelSession') },
+  ]
+}
+
 /** The config panel's editable rows, in display order. Only the knobs users
  *  plausibly tune are surfaced; the compression internals (summary budget,
  *  window sizes, title budget) keep their defaults and stay settable through
@@ -84,6 +94,7 @@ export function historyStrategyOptions(): readonly ConfigFieldOption[] {
  *  is resolved per call, so the panel re-localizes on a language switch. */
 export function configFields(): readonly ConfigField[] {
   return [
+    { key: 'answerChannel', label: t('cfgAnswerChannelLabel'), type: 'select', options: answerChannelOptions(), desc: t('cfgAnswerChannelDesc') },
     { key: 'historyStrategy', label: t('cfgHistoryStrategyLabel'), type: 'select', options: historyStrategyOptions(), desc: t('cfgHistoryStrategyDesc') },
     { key: 'trimWindowMessages', label: t('cfgTrimWindowLabel'), type: 'number', min: 1, max: 256, desc: t('cfgTrimWindowDesc') },
     { key: 'answerProvider', label: t('cfgAnswerProviderLabel'), type: 'catalog', source: 'answerProvider', desc: t('cfgAnswerProviderDesc') },

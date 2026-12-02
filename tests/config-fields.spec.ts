@@ -60,8 +60,9 @@ describe('configFields', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  it('covers the surfaced config surface (8 fields)', () => {
-    expect(configFields()).toHaveLength(8)
+  it('covers the surfaced config surface including the answer channel', () => {
+    expect(configFields()).toHaveLength(9)
+    expect(configFields().find(field => field.key === 'answerChannel')?.options?.map(option => option.value)).toEqual(['direct', 'session'])
   })
 
   it('keeps the compression internals off the panel', () => {
@@ -203,8 +204,8 @@ describe('historyStrategyOptions', () => {
   it('re-reads the language on every call (no frozen module table)', () => {
     const locale = new FakeLocale('zh')
     attachLocale(locale)
-    expect(configFields()[0]?.label).toBe('上下文策略')
+    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('上下文策略')
     locale.switchTo('en')
-    expect(configFields()[0]?.label).toBe('Context strategy')
+    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('Context strategy')
   })
 })

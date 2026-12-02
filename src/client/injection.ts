@@ -166,6 +166,30 @@ export function buildFollowUpMessage(
 }
 
 /**
+ * Build the first user turn of a DIRECT thread: {@link buildFirstMessage} minus
+ * the governing intro — on the direct channel the intro is the request's
+ * `system` prompt (see `src/direct-answer.ts`), so putting it in the user
+ * turn too would say it twice. Same summary / quote / question blocks; a null
+ * or empty quote (a plain question with nothing selected) omits its block.
+ */
+export function buildDirectFirstMessage(
+  summary: string | null,
+  quote: PendingQuote | null,
+  question: string,
+  label: string,
+  locale: PromptLocale = 'zh',
+): string {
+  const prompts = promptsOf(locale)
+  const parts: string[] = []
+  if (summary !== null && summary !== '') {
+    parts.push(`${prompts.contextHeading}\n${boundText(summary, 12000)}`)
+  }
+  if (quote !== null && quote.text !== '') parts.push(buildQuotedContext(quote, label))
+  parts.push(`${prompts.questionLabel}${sanitizeText(question)}`)
+  return parts.join('\n\n')
+}
+
+/**
  * Derive the `❓<主题>` subject: the first non-blank line of the quote,
  * whitespace-collapsed, bounded to a script-aware budget; falls back to
  * `fallback` (the caller passes the locale's placeholder topic).

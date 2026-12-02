@@ -58,10 +58,12 @@ import {
 } from './title.ts'
 import { promptLocaleOf } from './prompt-locale.ts'
 import { catalogModelId } from './model-compat.ts'
+import { disconnectSignal, parseDirectAnswerRequest, streamDirectAnswer } from './direct-answer.ts'
 import type {
   SidebarqaCatalog,
   SidebarqaLlmMessage,
   SidebarqaLlmModel,
+  SidebarqaLlmService,
   SidebarqaSettingsScope,
 } from './context-types.ts'
 
@@ -139,6 +141,20 @@ function randomId(): string {
   const cryptoLike = globalThis.crypto as { randomUUID?: () => string } | undefined
   if (cryptoLike?.randomUUID) return cryptoLike.randomUUID()
   return `sq-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/**
+ * Resolve a configured model id against the provider's catalog at use time
+ * (only the known DeepSeek aliases need it; anything else passes through).
+ * Never throws — an unreachable catalog falls back to the configured id.
+ */
+async function resolveModelId(llm: SidebarqaLlmService, provider: string, model: string): Promise<string> {
+  if (model !== 'deepseek-v4-flash' && model !== 'deepseek-flash') return model
+  try {
+    return catalogModelId(model, await llm.listModels(provider))
+  } catch {
+    return model
+  }
 }
 
 /** Build a user-role message carrying the surface text. */
@@ -243,14 +259,7 @@ function buildApi(
   // Resolve at use time: provider catalogs may load/change after apply().
   // Stored config and config.get remain untouched; config is the effective
   // answer selection consumed by the panel and the ask orchestrator.
-  const modelId = async (provider: string, model: string): Promise<string> => {
-    if (model !== 'deepseek-v4-flash' && model !== 'deepseek-flash') return model
-    try {
-      return catalogModelId(model, await ctx.llm.listModels(provider))
-    } catch {
-      return model
-    }
-  }
+  const modelId = (provider: string, model: string) => resolveModelId(ctx.llm, provider, model)
   return {
     config: async (): Promise<SidebarqaConfig> => {
       const config = getConfig()
@@ -640,15 +649,34 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
         writeError(res, new SidebarqaError('not-found', 'unknown sidebarqa API method', 404))
         return
       }
+      // Subscribe before reading the body or awaiting model resolution: either
+      // operation can outlive a disconnected client.
+      const answerAbort = method === 'answer' ? disconnectSignal(req, res) : undefined
       try {
         const payload = await readJsonBody(req)
+        if (method === 'answer') {
+          // The one streaming method: validated here (so a bad payload still
+          // gets the JSON envelope), then committed to NDJSON until it ends.
+          const request = parseDirectAnswerRequest(payload)
+          if (answerAbort!.signal.aborted) return
+          request.model = await resolveModelId(ctx.llm, request.provider, request.model)
+          if (answerAbort!.signal.aborted || res.destroyed) return
+          await streamDirectAnswer(ctx.llm, request, res, answerAbort!.signal)
+          return
+        }
         const handler = api[method]
         if (handler === undefined) {
           throw new SidebarqaError('not-found', `unknown sidebarqa API method "${method}"`, 404)
         }
         writeOk(res, await handler(payload))
       } catch (error) {
-        writeError(res, error)
+        // Once NDJSON headers have been sent a JSON envelope is no longer legal.
+        // Closing the stream lets the client detect an incomplete response.
+        if (res.headersSent || res.destroyed) {
+          if (!res.destroyed) res.destroy(error instanceof Error ? error : undefined)
+        } else {
+          writeError(res, error)
+        }
       }
     },
   }), 'dsh-sidebar-qa: /sidebarqa/api routes')

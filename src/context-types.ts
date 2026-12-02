@@ -85,7 +85,15 @@ export interface SidebarqaLlmMessage {
   id: string
   role: 'system' | 'user' | 'assistant'
   content: readonly { type: 'text'; text: string }[]
-  source: { kind: string; plugin?: string }
+  /**
+   * Structural `MessageSource`. The adapter reads `source` on EVERY assistant
+   * message (`dsh-llm` `forAdapter`: `source.replayState`, `source.provider`) —
+   * an assistant message without a `source` object throws before the wire — so
+   * direct-answer turns carry `{kind:'model', provider, model}` (the
+   * `ModelMessageSource` shape with no replay state) and user turns
+   * `{kind:'user'}`.
+   */
+  source: { kind: string; plugin?: string; provider?: string; model?: string }
 }
 
 /** One model request, fully assembled (structural GenerateOptions mirror). */
@@ -332,6 +340,10 @@ export interface SidebarqaTabOccurrence {
    * @param scope - the session whose sidebar receives the tab.
    */
   openHistory(scope: { sessionId: string }): void
+  /** Open a direct thread in its parent session's ask tab. */
+  openDirectThread(scope: { sessionId: string }, threadId: string): void
+  /** Direct thread requested by this navigation, if any. */
+  directThreadId(): string | null
 }
 
 /** Props every tab component receives. */

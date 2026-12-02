@@ -17,8 +17,13 @@
  * session deleted straight away) and the ask panel's follow-up AVAILABILITY
  * ({@link followUpAvailability}, which must not disable a chip the feed has
  * simply not hydrated yet).
+ *
+ * 直答 threads (`direct:` ids, see `direct-thread-id.ts`) sit in the same
+ * parent→children map but are NOT sessions: every helper below treats them as
+ * live children of their parent regardless of the session feed.
  */
 import type { SidebarqaWorkspaceView } from '../context-types.ts'
+import { isDirectThreadId } from './direct-thread-id.ts'
 
 /** The workspace owning a session (undefined when the session is ungrouped). */
 export function workspaceOwningSession(
@@ -33,7 +38,8 @@ export function workspaceOwningSession(
  * whose parent AND child are in the allowed set. A parent outside the set is
  * dropped with its whole subtree (its follow-ups share its workspace); a
  * parent inside the set keeps only its in-workspace children (an empty
- * children list renders the parent as a leaf row).
+ * children list renders the parent as a leaf row). A 直答 thread child is
+ * never a session id, so it is kept by its prefix instead of membership.
  */
 export function filterHistoryToWorkspace(
   parentToChildren: Record<string, string[]>,
@@ -42,7 +48,7 @@ export function filterHistoryToWorkspace(
   const out: Record<string, string[]> = {}
   for (const [parentId, children] of Object.entries(parentToChildren)) {
     if (!allowedSessionIds.has(parentId)) continue
-    out[parentId] = children.filter(child => allowedSessionIds.has(child))
+    out[parentId] = children.filter(child => isDirectThreadId(child) || allowedSessionIds.has(child))
   }
   return out
 }
@@ -99,14 +105,22 @@ export type SessionStatus = 'live' | 'archived' | 'gone'
  *   survives until pruned; check this FIRST so an archived id is never
  *   misread as deleted while the session feed still lists it);
  * - `gone` — absent from the session feed and not archived (deleted, or the
- *   feed has not hydrated it yet);
- * - `live` — present in the session feed and not archived.
+ *   feed has not hydrated it yet; a 直答 thread whose record is missing);
+ * - `live` — present in the session feed and not archived (or a 直答 thread
+ *   with a record).
+ * @param sessionId - the session id.
+ * @param byId - the session feed's rows.
+ * @param archivedSessionIds - the registry-global archive set.
+ * @param hasDirectThread - the store's direct-thread lookup.
+ * @returns the status.
  */
 export function sessionStatus(
   sessionId: string,
   byId: Readonly<Record<string, unknown>>,
   archivedSessionIds: ReadonlySet<string>,
+  hasDirectThread?: DirectThreadLookup,
 ): SessionStatus {
+  if (isDirectThreadId(sessionId)) return hasDirectThread?.(sessionId) === false ? 'gone' : 'live'
   if (archivedSessionIds.has(sessionId)) return 'archived'
   if (byId[sessionId] === undefined) return 'gone'
   return 'live'
@@ -129,14 +143,24 @@ export function sessionStatus(
 export type FollowUpAvailability = 'live' | 'archived' | 'deleted' | 'unknown'
 
 /**
+ * How the helpers recognise a 直答 thread that actually exists: the store's
+ * own lookup (a `direct:` id with no record — corrupt storage, or a record
+ * pruned while its lineage edge survived — reads as deleted, not as an
+ * empty conversation).
+ */
+export type DirectThreadLookup = (threadId: string) => boolean
+
+/**
  * Classify one follow-up for the ask panel: archived (a definitive host fact —
- * the archive set is registry-global and arrives whole), live (listed),
- * deleted (absent from a READY feed), or unknown (absent while the feed is still
- * hydrating, which is not a verdict).
+ * the archive set is registry-global and arrives whole), live (listed, or a
+ * 直答 thread — stored locally, never archived or deleted by the host),
+ * deleted (absent from a READY feed, or a direct id with no record), or
+ * unknown (absent while the feed is still hydrating, which is not a verdict).
  * @param sessionId - the follow-up session id.
  * @param byId - the session feed's rows.
  * @param archivedSessionIds - the registry-global archive set.
  * @param feedReady - whether the session feed finished its first pull.
+ * @param hasDirectThread - the store's direct-thread lookup.
  * @returns the availability.
  */
 export function followUpAvailability(
@@ -144,7 +168,9 @@ export function followUpAvailability(
   byId: Readonly<Record<string, unknown>>,
   archivedSessionIds: ReadonlySet<string>,
   feedReady: boolean,
+  hasDirectThread?: DirectThreadLookup,
 ): FollowUpAvailability {
+  if (isDirectThreadId(sessionId)) return hasDirectThread?.(sessionId) === false ? 'deleted' : 'live'
   if (archivedSessionIds.has(sessionId)) return 'archived'
   if (byId[sessionId] !== undefined) return 'live'
   return feedReady ? 'deleted' : 'unknown'
@@ -169,6 +195,7 @@ export function isFollowable(availability: FollowUpAvailability): boolean {
  * @param byId - the session feed's rows.
  * @param archivedSessionIds - the registry-global archive set.
  * @param feedReady - whether the session feed finished its first pull.
+ * @param hasDirectThread - the store's direct-thread lookup (see {@link followUpAvailability}).
  * @returns the id to select, or null when none is followable.
  */
 export function lastFollowableFollowUp(
@@ -176,10 +203,11 @@ export function lastFollowableFollowUp(
   byId: Readonly<Record<string, unknown>>,
   archivedSessionIds: ReadonlySet<string>,
   feedReady: boolean,
+  hasDirectThread?: DirectThreadLookup,
 ): string | null {
   for (let index = children.length - 1; index >= 0; index -= 1) {
     const id = children[index]
-    if (id !== undefined && isFollowable(followUpAvailability(id, byId, archivedSessionIds, feedReady))) {
+    if (id !== undefined && isFollowable(followUpAvailability(id, byId, archivedSessionIds, feedReady, hasDirectThread))) {
       return id
     }
   }

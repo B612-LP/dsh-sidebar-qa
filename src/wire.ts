@@ -5,6 +5,7 @@
  * (HTTP 4xx/5xx matching the code) on failure.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { SIDEBARQA_ANSWER_CONTENT_TYPE } from './answer-frames.ts'
 
 /** Machine-readable error codes of the sidebarqa API. */
 export type SidebarqaErrorCode =
@@ -71,6 +72,43 @@ export function writeError(res: ServerResponse, error: unknown): void {
   }
   const message = error instanceof Error ? error.message : String(error)
   writeJson(res, 500, { ok: false, error: { code: 'internal', message } })
+}
+
+/**
+ * Switch a response to the NDJSON streaming contract (the answer route): the
+ * status and content-type are committed here and cannot change afterwards, so
+ * callers validate everything they can BEFORE calling this.
+ */
+export function beginNdjson(res: ServerResponse): void {
+  res.writeHead(200, {
+    'content-type': SIDEBARQA_ANSWER_CONTENT_TYPE,
+    'cache-control': 'no-store',
+    // Reverse proxies (nginx) must not buffer a streaming answer.
+    'x-accel-buffering': 'no',
+  })
+}
+
+/**
+ * Write one NDJSON line with backpressure: resolves when the socket accepted
+ * the line (immediately, or on the next `drain`). Returns false when the
+ * response is already ended/closed so the caller can stop producing.
+ */
+export function writeNdjsonLine(res: ServerResponse, line: string): Promise<boolean> {
+  if (res.writableEnded || res.destroyed) return Promise.resolve(false)
+  if (res.write(line)) return Promise.resolve(true)
+  return new Promise<boolean>((resolve) => {
+    const settle = (ok: boolean) => {
+      res.off('drain', onDrain)
+      res.off('close', onClose)
+      res.off('error', onClose)
+      resolve(ok)
+    }
+    const onDrain = () => settle(!res.writableEnded && !res.destroyed)
+    const onClose = () => settle(false)
+    res.once('drain', onDrain)
+    res.once('close', onClose)
+    res.once('error', onClose)
+  })
 }
 
 /** Narrow an unknown payload value to a string, else throw bad-request. */

@@ -611,6 +611,22 @@ describe('the body the seat renders', () => {
     expect(panel.native.opened[0]?.kind).toBe(history?.kind)
   })
 
+  it('opens a direct thread in its parent ask tab and exposes the navigation payload', () => {
+    const captured: SidebarqaTabComponentProps[] = []
+    const native = fakeNative()
+    const h = fakeCtx(mounted(native))
+    installSidebarTabs(h.ctx, { tabs: [tabOf('history', props => { captured.push(props); return null }), tabOf('ask')] })
+    const Body = seatOf(native, BODY_SEAT, HISTORY_ID)
+    renderToStaticMarkup(createElement(Body as never, { sessionId: 's1', useTabInfo: () => tabInfoOf(1, undefined) } as never))
+    captured[0]?.sidebar?.openDirectThread({ sessionId: 's2' }, 'direct:one')
+    expect(h.switchTo).toHaveBeenCalledWith('s2')
+    expect(native.opened[0]).toMatchObject({ kind: 'ask', options: { params: { directThreadId: 'direct:one' } } })
+
+    const panel = harness()
+    expect(panel.occurrenceOf({ directThreadId: 'direct:one' }, 2).directThreadId()).toBe('direct:one')
+    expect(panel.occurrenceOf(undefined, 3).directThreadId()).toBeNull()
+  })
+
   it('survives a tab-information reader that throws, instead of dying for the page', () => {
     // An escaping error here is not cosmetic: the seat's per-entry boundary
     // handles it by ABDICATING this registration, which retires the tab body for

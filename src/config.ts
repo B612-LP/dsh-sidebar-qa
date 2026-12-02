@@ -38,8 +38,23 @@ export type SidebarqaReasoningEffort = 'off' | 'high' | 'max'
  */
 export type SidebarqaHistoryStrategy = 'inherit' | 'compressed' | 'trim'
 
+/**
+ * The answer channel: what a 提问 actually spawns.
+ * - `direct`: no DSH session at all. The host streams `llm.stream` straight to
+ *   the panel (no agent preset, no tools, no runtime-context injection); the
+ *   thread lives in the plugin's local store. `inherit` makes no sense here
+ *   (there is nothing to fork) and degrades to `compressed`.
+ * - `session`: a real side session in the agent loop (tools, preset, history
+ *   entry) — the original behaviour, kept for questions that need tools.
+ */
+export type SidebarqaAnswerChannel = 'direct' | 'session'
+
 /** User-editable configuration. */
 export interface SidebarqaConfig {
+  // ── Answer channel ───────────────────────────────────────────────────────
+  /** 'direct' | 'session'; the per-ask selector defaults to this. */
+  answerChannel: SidebarqaAnswerChannel
+
   // ── History strategy (how the parent context reaches the side session) ───
   /** 'inherit' | 'compressed' | 'trim'; the per-ask selector defaults to this. */
   historyStrategy: SidebarqaHistoryStrategy
@@ -75,6 +90,7 @@ export interface SidebarqaConfig {
 
 /** Schema-backed defaults (also used when the settings service is absent). */
 export const SIDEBARQA_DEFAULTS: SidebarqaConfig = {
+  answerChannel: 'direct',
   historyStrategy: 'compressed',
   trimWindowMessages: 10,
   summarizeProvider: '',
@@ -102,6 +118,7 @@ export const SIDEBARQA_DEFAULTS: SidebarqaConfig = {
  * {@link SIDEBARQA_DEFAULTS} without the plugin doing any merging of its own.
  */
 export const SidebarqaPrefsSchema = z.object({
+  answerChannel: z.union(['direct', 'session']).default(SIDEBARQA_DEFAULTS.answerChannel).volatile(),
   historyStrategy: z.union(['inherit', 'compressed', 'trim']).default(SIDEBARQA_DEFAULTS.historyStrategy).volatile(),
   trimWindowMessages: z.number().step(1).min(1).max(256).default(SIDEBARQA_DEFAULTS.trimWindowMessages).volatile(),
   summarizeProvider: z.string().default(SIDEBARQA_DEFAULTS.summarizeProvider).volatile(),

@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { askDirect } from '../src/client/ask-direct.ts'
+import { sidebarqaApi } from '../src/client/api.ts'
+import { currentModelOf } from '../src/client/session-wire.ts'
+import { createSidebarqaStore } from '../src/client/store.ts'
+import { SIDEBARQA_DEFAULTS } from '../src/config.ts'
+import type { Context } from '../src/context-types.ts'
+
+vi.mock('../src/client/api.ts', () => ({ sidebarqaApi: { context: vi.fn(), answer: vi.fn() } }))
+vi.mock('../src/client/session-wire.ts', () => ({ currentModelOf: vi.fn() }))
+
+const ctx = {} as Context
+const config = { ...SIDEBARQA_DEFAULTS, historyStrategy: 'trim' as const }
+const input = { parentSessionId: 'main', threadId: null, quote: { text: 'quoted' }, question: 'why?' }
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(sidebarqaApi.context).mockResolvedValue({ text: 'parent context', degraded: false, sourceSeq: 1 })
+  vi.mocked(sidebarqaApi.answer).mockImplementation(async (_payload, onFrame) => {
+    onFrame({ type: 'delta', text: 'first answer' })
+    onFrame({ type: 'end' })
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('direct multi-turn orchestration', () => {
+  it('injects context only on the first turn and replays the thread without creating sessions', async () => {
+    const store = createSidebarqaStore()
+    const first = await askDirect(ctx, store, config, input)
+    expect(first).toMatchObject({ parentSessionId: 'main', degraded: false, strategy: 'trim' })
+    const firstWire = vi.mocked(sidebarqaApi.answer).mock.calls[0]![0].messages
+    expect(firstWire).toHaveLength(1)
+    expect(firstWire[0]?.text).toContain('parent context')
+    expect(firstWire[0]?.text).toContain('quoted')
+    expect(firstWire[0]?.text).toContain('why?')
+    await askDirect(ctx, store, config, { ...input, threadId: first.threadId, question: 'and then?' })
+    expect(sidebarqaApi.context).toHaveBeenCalledOnce()
+    const secondWire = vi.mocked(sidebarqaApi.answer).mock.calls[1]![0].messages
+    expect(secondWire).toEqual([firstWire[0], { role: 'assistant', text: 'first answer' }, { role: 'user', text: 'and then?' }])
+    expect(store.directThreadOf(first.threadId)?.messages).toHaveLength(4)
+    expect(store.childrenOf('main')).toEqual([first.threadId])
+  })
+
+  it('retries a failed answer once with the parent model and stores only the final attempt', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
+      onFrame({ type: 'end', failure: 'failed' })
+    }).mockImplementationOnce(async (_p, onFrame) => { onFrame({ type: 'delta', text: 'recovered' }); onFrame({ type: 'end' }) })
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const events: string[] = []
+      const result = await askDirect(ctx, store, config, input, e => events.push(e.type))
+      expect(result).toMatchObject({ modelFallback: true, acceptedSelection: { provider: 'parent', model: 'pm', reasoningEffort: 'high' } })
+      expect(sidebarqaApi.answer).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(sidebarqaApi.answer).mock.calls[1]![0]).toMatchObject({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
+      expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'recovered' })
+      expect(events).toEqual(['thread', 'user', 'attempt', 'attempt', 'delta'])
+    } finally { warning.mockRestore() }
+  })
+
+  it('preserves partial output on failure and does not fall back from an explicit pick', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockImplementation(async (_p, onFrame) => { onFrame({ type: 'delta', text: 'partial' }); onFrame({ type: 'end', failure: 'error' }) })
+    const result = await askDirect(ctx, store, config, { ...input, modelOverride: { provider: 'chosen', model: 'cm' } })
+    expect(result.failure).toBe('error')
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'partial', failure: 'error' })
+  })
+
+  it('does not retry on another model after receiving partial answer text', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockImplementation(async (_p, onFrame) => {
+      onFrame({ type: 'delta', text: 'partial' }); onFrame({ type: 'end', failure: 'interrupted' })
+    })
+    const result = await askDirect(ctx, store, config, input)
+    expect(result.failure).toBe('interrupted')
+    expect(result.modelFallback).toBeUndefined()
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'partial', failure: 'interrupted' })
+  })
+
+  it('does not replay a failed assistant response in the next turn', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(sidebarqaApi.answer).mockImplementationOnce(async (_p, onFrame) => {
+      onFrame({ type: 'delta', text: 'failed partial' }); onFrame({ type: 'end', failure: 'interrupted' })
+    })
+    const first = await askDirect(ctx, store, config, input)
+    await askDirect(ctx, store, config, { ...input, threadId: first.threadId, question: 'next question' })
+    const messages = vi.mocked(sidebarqaApi.answer).mock.calls[1]![0].messages
+    expect(messages.some(message => message.role === 'assistant' && message.text === 'failed partial')).toBe(false)
+    expect(messages.at(-1)).toEqual({ role: 'user', text: 'next question' })
+    expect(store.directThreadOf(first.threadId)?.messages).toContainEqual({ role: 'assistant', text: 'failed partial', failure: 'interrupted' })
+  })
+
+  it('bounds the wire window while preserving the first quote, newest turn, and full stored transcript', async () => {
+    const store = createSidebarqaStore()
+    const thread = store.createDirectThread('main', 'topic')
+    const turns: { role: 'user' | 'assistant'; text: string }[] = [{ role: 'user', text: 'first quoted context' }]
+    for (let i = 0; i < 40; i++) turns.push({ role: 'user', text: `old-${i}` }, { role: 'assistant', text: `answer-${i}` })
+    store.appendDirectMessages(thread.id, turns)
+    await askDirect(ctx, store, config, { ...input, threadId: thread.id, question: 'latest' })
+    const sent = vi.mocked(sidebarqaApi.answer).mock.calls[0]![0].messages
+    expect(sent.length).toBeLessThanOrEqual(60)
+    expect(sent[0]).toEqual(turns[0])
+    expect(sent.at(-1)).toEqual({ role: 'user', text: 'latest' })
+    expect(sent.some(m => m.text === 'old-0')).toBe(false)
+    expect(store.directThreadOf(thread.id)?.messages.slice(0, turns.length)).toEqual(turns)
+  })
+
+  it('budgets the actual UTF-8 JSON body, including emoji and escapes', async () => {
+    const store = createSidebarqaStore()
+    const thread = store.createDirectThread('main', 'topic')
+    const turns: { role: 'user' | 'assistant'; text: string }[] = [{ role: 'user', text: 'anchor' }]
+    for (let i = 0; i < 24; i++) turns.push({ role: 'user', text: '😀"\\'.repeat(6000) }, { role: 'assistant', text: '中'.repeat(24000) })
+    store.appendDirectMessages(thread.id, turns)
+    await askDirect(ctx, store, config, { ...input, threadId: thread.id, question: 'last' })
+    const request = vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]
+    expect(new TextEncoder().encode(JSON.stringify(request)).byteLength).toBeLessThanOrEqual(900 * 1024)
+    expect(request.messages[0]).toEqual(turns[0])
+    expect(request.messages.at(-1)?.text).toBe('last')
+    expect(request.messages.length).toBeLessThan(turns.length)
+    expect(store.directThreadOf(thread.id)?.messages).toHaveLength(turns.length + 2)
+  })
+
+  it('rejects oversized individual messages before changing the store or attempting a model', async () => {
+    const store = createSidebarqaStore()
+    const thread = store.createDirectThread('main', 'topic')
+    store.appendDirectMessages(thread.id, [{ role: 'user', text: 'first' }])
+    const before = store.getSnapshot()
+    await expect(askDirect(ctx, store, config, { ...input, threadId: thread.id, question: 'x'.repeat(48001) })).rejects.toThrow('48000')
+    expect(store.getSnapshot()).toBe(before)
+    expect(sidebarqaApi.answer).not.toHaveBeenCalled()
+    expect(currentModelOf).not.toHaveBeenCalled()
+  })
+
+  it('rejects an oversized mandatory envelope before creating a thread', async () => {
+    const store = createSidebarqaStore()
+    const before = store.getSnapshot()
+    await expect(askDirect(ctx, store, { ...config, answerModel: 'x'.repeat(900 * 1024) }, input)).rejects.toThrow('size limit')
+    expect(store.getSnapshot()).toBe(before)
+    expect(sidebarqaApi.answer).not.toHaveBeenCalled()
+    expect(currentModelOf).not.toHaveBeenCalled()
+  })
+
+  it('persists direct threads and removes their subtree without disturbing other threads', () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) })
+    const store = createSidebarqaStore()
+    const a = store.createDirectThread('main', 'A')
+    const b = store.createDirectThread('other', 'B')
+    store.appendDirectMessages(a.id, [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }])
+    store.retitleDirectThread(a.id, 'renamed')
+    const restored = createSidebarqaStore()
+    expect(restored.directThreadOf(a.id)).toMatchObject({ title: 'renamed', messages: [{ role: 'user', text: 'q' }, { role: 'assistant', text: 'a' }] })
+    expect(restored.parentOf(a.id)).toBe('main')
+    restored.removeSession('main')
+    expect(restored.directThreadOf(a.id)).toBeUndefined()
+    expect(restored.directThreadOf(b.id)?.title).toBe('B')
+    expect(createSidebarqaStore().directThreadOf(a.id)).toBeUndefined()
+  })
+})

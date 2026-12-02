@@ -10,12 +10,38 @@
  * session" when it appears as a child; its root (main) session is reached by
  * walking the parent chain to the top.
  */
+import { DIRECT_THREAD_ID_PREFIX, isDirectThreadId } from './direct-thread-id.ts'
 import { removeSubtree, subtreeIds } from './history-scope.ts'
 import type { SidebarqaDocSource } from '../context-types.ts'
+
+export { DIRECT_THREAD_ID_PREFIX, isDirectThreadId } from './direct-thread-id.ts'
 
 const STORAGE_KEY = 'dsh-sidebar-qa:map'
 const TITLED_STORAGE_KEY = 'dsh-sidebar-qa:titled'
 const COLLAPSED_STORAGE_KEY = 'dsh-sidebar-qa:collapsed'
+const DIRECT_THREADS_STORAGE_KEY = 'dsh-sidebar-qa:direct'
+
+/** One stored turn of a direct thread. */
+export interface DirectThreadMessage {
+  role: 'user' | 'assistant'
+  text: string
+  /** Why an assistant turn did not complete (kept so the transcript can show it). */
+  failure?: string
+}
+
+/**
+ * A 直答 thread: the whole multi-turn sidebar Q&A asked from one parent
+ * session through the direct channel. Local-only by design — the model sees
+ * `messages` verbatim on every turn, so the thread IS the context.
+ */
+export interface SidebarqaDirectThread {
+  id: string
+  parentSessionId: string
+  title: string
+  messages: DirectThreadMessage[]
+  createdAt: number
+  updatedAt: number
+}
 
 /** A captured selection awaiting a question. */
 export interface PendingQuote {
@@ -40,6 +66,8 @@ export interface SidebarqaStoreSnapshot {
   childToParent: Record<string, string>
   /** per-session transient pending quote. */
   pendingBySession: Record<string, PendingQuote>
+  /** direct thread id → thread (persisted; ids also appear in the lineage map). */
+  directThreads: Record<string, SidebarqaDirectThread>
 }
 
 export interface SidebarqaStore {
@@ -68,6 +96,72 @@ export interface SidebarqaStore {
    * derived state (titled / collapsed) for the subtree is cleared.
    */
   removeSession(sessionId: string): void
+
+  // ── Direct (直答) threads ─────────────────────────────────────────────────
+  /** The direct thread with this id, or undefined. */
+  directThreadOf(threadId: string): SidebarqaDirectThread | undefined
+  /** Whether a direct thread with this id exists (the history helpers' lookup). */
+  hasDirectThread(threadId: string): boolean
+  /**
+   * Create an empty direct thread under a parent session and link it into the
+   * lineage map (so the panel's switcher and 追问记录 see it like any child).
+   * Returns the created thread.
+   */
+  createDirectThread(parentSessionId: string, title: string): SidebarqaDirectThread
+  /** Append turns to a direct thread (immutable update; unknown id is a no-op). */
+  appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[]): void
+  /** Replace a direct thread's title (unknown id is a no-op). */
+  retitleDirectThread(threadId: string, title: string): void
+}
+
+/** Parse the persisted direct threads, tolerating any corruption. */
+function loadDirectThreads(): Record<string, SidebarqaDirectThread> {
+  try {
+    const raw = globalThis.localStorage?.getItem(DIRECT_THREADS_STORAGE_KEY)
+    if (raw === null || raw === undefined || raw === '') return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, SidebarqaDirectThread> = {}
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const thread = value as Partial<SidebarqaDirectThread> | null
+      if (thread === null || typeof thread !== 'object') continue
+      if (typeof thread.id !== 'string' || typeof thread.parentSessionId !== 'string') continue
+      const messages: DirectThreadMessage[] = []
+      if (Array.isArray(thread.messages)) {
+        for (const message of thread.messages as unknown[]) {
+          const turn = message as Partial<DirectThreadMessage> | null
+          if (turn === null || typeof turn !== 'object') continue
+          if (turn.role !== 'user' && turn.role !== 'assistant') continue
+          if (typeof turn.text !== 'string') continue
+          messages.push({
+            role: turn.role,
+            text: turn.text,
+            ...(typeof turn.failure === 'string' && turn.failure !== '' ? { failure: turn.failure } : {}),
+          })
+        }
+      }
+      out[thread.id] = {
+        id: thread.id,
+        parentSessionId: thread.parentSessionId,
+        title: typeof thread.title === 'string' ? thread.title : '',
+        messages,
+        createdAt: typeof thread.createdAt === 'number' ? thread.createdAt : 0,
+        updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : 0,
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Persist the direct threads (best-effort; localStorage may be unavailable or full). */
+function saveDirectThreads(threads: Record<string, SidebarqaDirectThread>): void {
+  try {
+    globalThis.localStorage?.setItem(DIRECT_THREADS_STORAGE_KEY, JSON.stringify(threads))
+  } catch {
+    // ignore — the in-memory threads remain authoritative for the session.
+  }
 }
 
 /** Parse the persisted map, tolerating any corruption. */
@@ -156,6 +250,7 @@ export function createSidebarqaStore(): SidebarqaStore {
   let parentToChildren = loadMap()
   let titledSessions = loadTitled()
   let collapsedSessions = loadCollapsed()
+  let directThreads = loadDirectThreads()
   let pendingBySession: Record<string, PendingQuote> = {}
   const listeners = new Set<() => void>()
   // The snapshot is cached so getSnapshot() returns a STABLE reference until a
@@ -179,6 +274,7 @@ export function createSidebarqaStore(): SidebarqaStore {
         parentToChildren,
         childToParent: reverseIndex(parentToChildren),
         pendingBySession,
+        directThreads,
       }
     }
     return cachedSnapshot
@@ -265,6 +361,59 @@ export function createSidebarqaStore(): SidebarqaStore {
         collapsedSessions = nextCollapsed
         saveCollapsed(nextCollapsed)
       }
+      if (subtree.some(id => directThreads[id] !== undefined)) {
+        const nextThreads = { ...directThreads }
+        for (const id of subtree) delete nextThreads[id]
+        directThreads = nextThreads
+        saveDirectThreads(nextThreads)
+      }
+      notify()
+    },
+
+    directThreadOf(threadId: string): SidebarqaDirectThread | undefined {
+      return directThreads[threadId]
+    },
+    hasDirectThread(threadId: string): boolean {
+      return directThreads[threadId] !== undefined
+    },
+    createDirectThread(parentSessionId: string, title: string): SidebarqaDirectThread {
+      const now = Date.now()
+      const thread: SidebarqaDirectThread = {
+        id: `${DIRECT_THREAD_ID_PREFIX}${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+        parentSessionId,
+        title,
+        messages: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      directThreads = { ...directThreads, [thread.id]: thread }
+      saveDirectThreads(directThreads)
+      // Link into the lineage (same invariants as a session child).
+      const existing = parentToChildren[parentSessionId] ?? []
+      if (parentSessionId !== '' && !existing.includes(thread.id)) {
+        parentToChildren = { ...parentToChildren, [parentSessionId]: [...existing, thread.id] }
+        saveMap(parentToChildren)
+      }
+      notify()
+      return thread
+    },
+    appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[]): void {
+      const thread = directThreads[threadId]
+      if (thread === undefined || messages.length === 0) return
+      const next: SidebarqaDirectThread = {
+        ...thread,
+        messages: [...thread.messages, ...messages.map(message => ({ ...message }))],
+        updatedAt: Date.now(),
+      }
+      directThreads = { ...directThreads, [threadId]: next }
+      saveDirectThreads(directThreads)
+      notify()
+    },
+    retitleDirectThread(threadId: string, title: string): void {
+      const thread = directThreads[threadId]
+      if (thread === undefined || thread.title === title) return
+      directThreads = { ...directThreads, [threadId]: { ...thread, title } }
+      saveDirectThreads(directThreads)
       notify()
     },
   }

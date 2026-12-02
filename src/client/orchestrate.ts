@@ -80,7 +80,7 @@ async function tryRename(ctx: Context, sideSessionId: string, title: string): Pr
 }
 
 /** Read the resolved plugin config (fall back to safe defaults on failure). */
-async function loadConfig(ctx: Context): Promise<SidebarqaConfigView> {
+export async function loadConfig(ctx: Context): Promise<SidebarqaConfigView> {
   try {
     return await sidebarqaApi.config()
   } catch {

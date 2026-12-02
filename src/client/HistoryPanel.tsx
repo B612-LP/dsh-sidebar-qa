@@ -14,7 +14,8 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Context, SidebarqaSessionListSnapshot, SidebarqaTabComponentProps } from '../context-types.ts'
-import type { SidebarqaStore } from './store.ts'
+import type { SidebarqaDirectThread, SidebarqaStore } from './store.ts'
+import { isDirectThreadId } from './direct-thread-id.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
 import { filterHistoryToWorkspace, rootsOf, sessionStatus, subtreeLatestUpdatedAt, workspaceOwningSession } from './history-scope.ts'
 import { timeLabel } from './history-time.ts'
@@ -129,6 +130,8 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
           parentToChildren={parentToChildren}
           archivedIds={archivedIds}
           openHistory={openHistory}
+          directThreads={snapshot.directThreads}
+          openDirectThread={(parentId, threadId) => { sidebar?.openDirectThread({ sessionId: parentId }, threadId) }}
         />
       ))}
     </div>
@@ -151,8 +154,10 @@ function TreeNode(props: {
    * the occurrence the panel holds.
    */
   openHistory: (sessionId: string) => void
+  directThreads: Readonly<Record<string, SidebarqaDirectThread>>
+  openDirectThread: (parentId: string, threadId: string) => void
 }) {
-  const { ctx, id, depth, store, sessionList, now, parentToChildren, archivedIds, openHistory } = props
+  const { ctx, id, depth, store, sessionList, now, parentToChildren, archivedIds, openHistory, directThreads, openDirectThread } = props
   const children = parentToChildren[id] ?? []
   const isRoot = depth === 0
   const hasChildren = children.length > 0
@@ -161,12 +166,15 @@ function TreeNode(props: {
   // Stale classification: archived (DSH-side archive, feed may still list it)
   // or gone (deleted / not yet hydrated). Stale rows are non-navigable and
   // offer a "移除" entry that prunes the whole subtree from the mapping.
-  const status = sessionStatus(id, sessionList.byId, archivedIds)
-  const stale = status !== 'live'
+  const thread = directThreads[id]
+  const status = sessionStatus(id, sessionList.byId, archivedIds, threadId => directThreads[threadId] !== undefined)
+  const parentStatus = thread === undefined ? 'live' : sessionStatus(thread.parentSessionId, sessionList.byId, archivedIds)
+  const stale = status !== 'live' || parentStatus !== 'live'
+  const displayedStatus = status !== 'live' ? status : parentStatus
 
   // The row's recent-activity time: the newest `updatedAt` across the whole
   // subtree (a conversation group's "最近访问"), formatted like the left panel.
-  const updatedAt = subtreeLatestUpdatedAt(id, parentToChildren, sid => sessionList.byId[sid]?.updatedAt)
+  const updatedAt = subtreeLatestUpdatedAt(id, parentToChildren, sid => directThreads[sid]?.updatedAt ?? sessionList.byId[sid]?.updatedAt)
   const time = updatedAt === undefined ? undefined : timeLabel(updatedAt, now)
 
   return (
@@ -189,15 +197,16 @@ function TreeNode(props: {
             // reading. An earlier revision ALSO called `ctx.sessions.open(id)`
             // here — a member that does not exist — which threw a TypeError and
             // killed the jump before the tab could ever open.
-            openHistory(id)
+            if (isDirectThreadId(id) && thread !== undefined) openDirectThread(thread.parentSessionId, id)
+            else openHistory(id)
           }}        >
           {isRoot && <span className={css.dot} />}
           <span className={isRoot ? css.mainLabel : css.sideLabel}>
-            {titleOf(ctx, id)}
+            {thread?.title || titleOf(ctx, id)}
           </span>
           {stale && (
             <span className={css.staleBadge}>
-              {status === 'archived' ? t('histArchived') : t('histDeleted')}
+              {displayedStatus === 'archived' ? t('histArchived') : t('histDeleted')}
             </span>
           )}
         </button>
@@ -239,6 +248,8 @@ function TreeNode(props: {
               parentToChildren={parentToChildren}
               archivedIds={archivedIds}
               openHistory={openHistory}
+              directThreads={directThreads}
+              openDirectThread={openDirectThread}
             />
           ))}
         </div>

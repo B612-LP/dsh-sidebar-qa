@@ -414,6 +414,7 @@ function bodyFor(
   tab: SidebarTab,
   ctx: Context,
   openHistory: (scope: { sessionId: string }) => void,
+  openDirectThread: (scope: { sessionId: string }, threadId: string) => void,
 ): (props: NativeBodyProps) => unknown {
   return function NativeSidebarBody(props: NativeBodyProps): unknown {
     const tabInfo = useTabInfoSafely(props.useTabInfo)
@@ -434,8 +435,15 @@ function bodyFor(
         revision,
         takeQuote: takeQuoteOnce(() => tabInfo.tab.navigation.params),
         openHistory,
+        openDirectThread,
+        directThreadId: () => {
+          const params = tabInfo.tab.navigation.params
+          if (params === null || typeof params !== 'object') return null
+          const id = (params as Record<string, unknown>).directThreadId
+          return typeof id === 'string' ? id : null
+        },
       }),
-      [tabId, revision, openHistory],
+      [tabId, revision, openHistory, openDirectThread],
     )
     const bodyProps: SidebarqaTabComponentProps = {
       ctx,
@@ -464,6 +472,7 @@ function registerTab(
   tab: SidebarTab,
   ctx: Context,
   openHistory: (scope: { sessionId: string }) => void,
+  openDirectThread: (scope: { sessionId: string }, threadId: string) => void,
 ): () => void {
   const { tabs, slots } = services
   const disposers: Array<() => void> = []
@@ -497,7 +506,7 @@ function registerTab(
   // Stage two: the body, keyed by the SAME implementation id.
   disposers.push(slots.inject('sidebar.right.pane.tab', () => slots.register(
     { name: 'sidebar.right.pane.tab', key: tab.id },
-    bodyFor(tab, ctx, openHistory),
+    bodyFor(tab, ctx, openHistory, openDirectThread),
   )))
 
   // Stage three: the live chip text, keyed by the same id. A host that does not
@@ -639,7 +648,7 @@ export function installSidebarTabs(ctx: Context, opts: { tabs: readonly SidebarT
   }
 
   /** Open one of this plugin's tabs in its target session's sidebar. */
-  const openRole = (role: SidebarTabRole, scope: { sessionId: string }, quote?: unknown): void => {
+  const openRole = (role: SidebarTabRole, scope: { sessionId: string }, quote?: unknown, directThreadId?: string): void => {
     const kind = kindByRole.get(role)
     if (kind === undefined) {
       console.warn(`[dsh-sidebar-qa] the ${role} tab is not registered; nothing to open.`)
@@ -658,7 +667,7 @@ export function installSidebarTabs(ctx: Context, opts: { tabs: readonly SidebarT
       )
       return
     }
-    const params = quote === undefined ? undefined : nativeAskParams(quote)
+    const params = directThreadId !== undefined ? { directThreadId } : quote === undefined ? undefined : nativeAskParams(quote)
     let switched = false
     try {
       switched = showSessionFirst(ctx, scope.sessionId)
@@ -677,7 +686,8 @@ export function installSidebarTabs(ctx: Context, opts: { tabs: readonly SidebarT
     services = found
     const disposers = tabs.map((tab) => {
       kindByRole.set(tab.role, tab.kind)
-      return registerTab(found, tab, ctx, scope => { openRole('history', scope) })
+      return registerTab(found, tab, ctx, scope => { openRole('history', scope) },
+        (scope, threadId) => { openRole('ask', scope, undefined, threadId) })
     })
     console.info(`[dsh-sidebar-qa] registered ${String(tabs.length)} tabs in DSH's own right sidebar`)
 
