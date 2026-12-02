@@ -26,6 +26,7 @@ import { workspaceOwningSession } from './history-scope.ts'
 import { sidebarqaApi, type ContextResult, type SidebarqaConfigView } from './api.ts'
 import { currentModelOf, mintRequestId, unwrapRemote } from './session-wire.ts'
 import { selectAnswerModel } from './select-answer-model.ts'
+import { answerSelection } from './answer-selection.ts'
 import { buildFirstMessage, followUpTitle, parseUserMessage, topicFromQuote } from './injection.ts'
 import { docQuoteLabel } from './doc-source.ts'
 import { hasTurnEnded, transcriptOf } from './answer.ts'
@@ -184,6 +185,9 @@ export async function askFollowUp(
       return { sideSessionId, parentSessionId, degraded: false, strategy }
     }
   }
+
+  // Fail before creating an orphan child when inheritance has no parent model.
+  answerSelection(config, currentModel, input.modelOverride)
 
   // ── compressed / trim: assemble the context text + create a fresh session ─
   const contextPromise = sidebarqaApi.context({

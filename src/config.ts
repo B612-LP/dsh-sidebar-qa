@@ -76,6 +76,8 @@ export interface SidebarqaConfig {
   backgroundWindowMessages: number
 
   // ── Answer (side-session conversation model) ─────────────────────────────
+  /** Use the configured answer route or inherit the asked session's complete selection. */
+  answerModelSource: 'configured' | 'parent'
   /** Provider route for the side session's answer model. */
   answerProvider: string
   /** Model id for the side session's answer model. */
@@ -99,6 +101,7 @@ export const SIDEBARQA_DEFAULTS: SidebarqaConfig = {
   summarizeBudgetTokens: 160,
   recentWindowMessages: 2,
   backgroundWindowMessages: 12,
+  answerModelSource: 'configured',
   answerProvider: 'deepseek-official',
   answerModel: 'deepseek-v4-flash',
   answerReasoningEffort: 'off',
@@ -127,6 +130,7 @@ export const SidebarqaPrefsSchema = z.object({
   summarizeBudgetTokens: z.number().step(1).min(64).max(8192).default(SIDEBARQA_DEFAULTS.summarizeBudgetTokens).volatile(),
   recentWindowMessages: z.number().step(1).min(1).max(64).default(SIDEBARQA_DEFAULTS.recentWindowMessages).volatile(),
   backgroundWindowMessages: z.number().step(1).min(1).max(256).default(SIDEBARQA_DEFAULTS.backgroundWindowMessages).volatile(),
+  answerModelSource: z.union(['configured', 'parent']).default(SIDEBARQA_DEFAULTS.answerModelSource).volatile(),
   answerProvider: z.string().default(SIDEBARQA_DEFAULTS.answerProvider).volatile(),
   answerModel: z.string().default(SIDEBARQA_DEFAULTS.answerModel).volatile(),
   answerReasoningEffort: z.union(['off', 'high', 'max']).default(SIDEBARQA_DEFAULTS.answerReasoningEffort).volatile(),

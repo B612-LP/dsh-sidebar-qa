@@ -71,6 +71,8 @@ export interface SidebarqaConfigView {
   summarizeBudgetTokens: number
   recentWindowMessages: number
   backgroundWindowMessages: number
+  /** Absent on older hosts means configured. */
+  answerModelSource?: 'configured' | 'parent'
   answerProvider: string
   answerModel: string
   answerReasoningEffort: string

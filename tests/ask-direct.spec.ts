@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askDirect } from '../src/client/ask-direct.ts'
-import { sidebarqaApi } from '../src/client/api.ts'
+import { SidebarqaApiError, sidebarqaApi } from '../src/client/api.ts'
 import { currentModelOf } from '../src/client/session-wire.ts'
 import { createSidebarqaStore } from '../src/client/store.ts'
 import { SIDEBARQA_DEFAULTS } from '../src/config.ts'
 import type { Context } from '../src/context-types.ts'
 
-vi.mock('../src/client/api.ts', () => ({ sidebarqaApi: { context: vi.fn(), answer: vi.fn() } }))
+vi.mock('../src/client/api.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/client/api.ts')>(),
+  sidebarqaApi: { context: vi.fn(), answer: vi.fn() },
+}))
 vi.mock('../src/client/session-wire.ts', () => ({ currentModelOf: vi.fn() }))
 
 const ctx = {} as Context
@@ -24,6 +27,41 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('direct multi-turn orchestration', () => {
+  it.each([
+    ['forbidden', 'Answer request denied (403).'],
+    ['http', 'Answer request rejected by the server.'],
+    ['network', 'Answer request failed due to a network error.'],
+    ['protocol', 'Answer response failed a protocol check.'],
+  ])('does not retry %s route failures or expose their raw messages', async (code, message) => {
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm' })
+    vi.mocked(sidebarqaApi.answer).mockRejectedValue(new SidebarqaApiError(code, 'sensitive token or URL'))
+    const store = createSidebarqaStore()
+    const result = await askDirect(ctx, store, config, input)
+    expect(result.failure).toBe(message)
+    expect(result.modelFallback).toBeUndefined()
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(store.directThreadOf(result.threadId)?.messages.at(-1)?.failure).toBe(message)
+  })
+  it('inherits the current parent selection on each turn; a manual choice wins', async () => {
+    const store = createSidebarqaStore()
+    const inherit = { ...config, answerModelSource: 'parent' as const }
+    vi.mocked(currentModelOf).mockReturnValueOnce({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+    const first = await askDirect(ctx, store, inherit, input)
+    vi.mocked(currentModelOf).mockReturnValueOnce({ provider: 'q', model: 'n', reasoningEffort: 'max' })
+    await askDirect(ctx, store, inherit, { ...input, threadId: first.threadId })
+    await askDirect(ctx, store, inherit, { ...input, threadId: first.threadId, modelOverride: { provider: 'manual', model: 'x' } })
+    const calls = vi.mocked(sidebarqaApi.answer).mock.calls
+    expect(calls[0]?.[0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high' })
+    expect(calls[1]?.[0]).toMatchObject({ provider: 'q', model: 'n', reasoningEffort: 'max' })
+    expect(calls[2]?.[0]).toMatchObject({ provider: 'manual', model: 'x' })
+  })
+
+  it('rejects missing parent inheritance before creating a thread', async () => {
+    const store = createSidebarqaStore()
+    await expect(askDirect(ctx, store, { ...config, answerModelSource: 'parent' }, input)).rejects.toThrow('parent session model unavailable')
+    expect(sidebarqaApi.answer).not.toHaveBeenCalled()
+    expect(store.childrenOf('main')).toEqual([])
+  })
   it('injects context only on the first turn and replays the thread without creating sessions', async () => {
     const store = createSidebarqaStore()
     const first = await askDirect(ctx, store, config, input)

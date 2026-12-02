@@ -62,6 +62,11 @@ describe('resolveModelSeat: a new ask under inherit', () => {
 })
 
 describe('resolveModelSeat: a new ask under compressed/trim', () => {
+  it('shows the parent projection for inheritance while preserving manual drafts', () => {
+    const config = { ...CONFIG, answerModelSource: 'parent' as const }
+    expect(resolveModelSeat(input({ config }))).toEqual({ sessionId: 'parent-1', mode: 'draft', value: null })
+    expect(resolveModelSeat(input({ config, pendingModel: PENDING })).value).toEqual(PENDING)
+  })
   it('drafts against the parent without writing it', () => {
     const seat = resolveModelSeat(input())
     expect(seat.sessionId).toBe('parent-1')

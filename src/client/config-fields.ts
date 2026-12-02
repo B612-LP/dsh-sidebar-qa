@@ -97,6 +97,10 @@ export function configFields(): readonly ConfigField[] {
     { key: 'answerChannel', label: t('cfgAnswerChannelLabel'), type: 'select', options: answerChannelOptions(), desc: t('cfgAnswerChannelDesc') },
     { key: 'historyStrategy', label: t('cfgHistoryStrategyLabel'), type: 'select', options: historyStrategyOptions(), desc: t('cfgHistoryStrategyDesc') },
     { key: 'trimWindowMessages', label: t('cfgTrimWindowLabel'), type: 'number', min: 1, max: 256, desc: t('cfgTrimWindowDesc') },
+    { key: 'answerModelSource', label: t('cfgAnswerSourceLabel'), type: 'select', options: [
+      { value: 'configured', label: t('cfgAnswerSourceConfigured') },
+      { value: 'parent', label: t('cfgAnswerSourceParent') },
+    ], desc: t('cfgAnswerSourceDesc') },
     { key: 'answerProvider', label: t('cfgAnswerProviderLabel'), type: 'catalog', source: 'answerProvider', desc: t('cfgAnswerProviderDesc') },
     { key: 'answerModel', label: t('cfgAnswerModelLabel'), type: 'catalog', source: 'answerModel', desc: t('cfgAnswerModelDesc') },
     { key: 'answerReasoningEffort', label: t('cfgAnswerEffortLabel'), type: 'select', options: REASONING_EFFORT_OPTIONS, desc: t('cfgEffortDesc') },

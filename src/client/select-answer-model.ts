@@ -1,6 +1,7 @@
 import type { SidebarqaModelSelection, SidebarqaSessionRemote } from '../context-types.ts'
 import type { SidebarqaConfigView } from './api.ts'
 import { remoteErrorText, unwrapRemote } from './session-wire.ts'
+import { answerSelection } from './answer-selection.ts'
 
 export interface AnswerModelSelection {
   selection: SidebarqaModelSelection
@@ -19,14 +20,10 @@ export async function selectAnswerModel(
   parent: SidebarqaModelSelection | undefined,
   override: SidebarqaModelSelection | undefined,
 ): Promise<AnswerModelSelection> {
-  const selection: SidebarqaModelSelection = override ?? {
-    provider: config.answerProvider,
-    model: config.answerModel,
-    reasoningEffort: config.answerReasoningEffort,
-  }
+  const selection = answerSelection(config, parent, override)
   const result = await remote.selectModel({ sessionId, ...selection })
   if (result.ok) return { selection: result.value.selected, fallback: false }
-  if (override === undefined && result.error.code === 'session/model-unavailable' && parent !== undefined) {
+  if (override === undefined && config.answerModelSource !== 'parent' && result.error.code === 'session/model-unavailable' && parent !== undefined) {
     const accepted = unwrapRemote(await remote.selectModel({ sessionId, ...parent }), 'select parent model')
     return { selection: accepted.selected, fallback: true }
   }

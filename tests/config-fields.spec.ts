@@ -61,8 +61,9 @@ describe('configFields', () => {
   })
 
   it('covers the surfaced config surface including the answer channel', () => {
-    expect(configFields()).toHaveLength(9)
+    expect(configFields()).toHaveLength(10)
     expect(configFields().find(field => field.key === 'answerChannel')?.options?.map(option => option.value)).toEqual(['direct', 'session'])
+    expect(configFields().find(field => field.key === 'answerModelSource')?.options?.map(option => option.value)).toEqual(['configured', 'parent'])
   })
 
   it('keeps the compression internals off the panel', () => {

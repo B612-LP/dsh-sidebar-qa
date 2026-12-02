@@ -10,7 +10,7 @@
  * Selecting text + 提问 starts a new (nested) follow-up from whatever session
  * is currently open, on the channel the composer chip shows.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { MarkdownText, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
@@ -40,6 +40,7 @@ import { StrategySelect } from './StrategySelect.tsx'
 import { ModelSelect } from './ModelSelect.tsx'
 import { ContextMeter } from './ContextMeter.tsx'
 import { resolveAskMode } from './ask-mode.ts'
+import { isNearBottom } from './scroll-follow.ts'
 import { eventsOfRecords, followSession, mergeEntries, sessionAddress } from './session-wire.ts'
 import { isDirectThreadId, type SidebarqaStore } from './store.ts'
 import css from './ask-panel.module.css'
@@ -233,6 +234,8 @@ export function AskPanel(props: AskPanelProps) {
   const seededRef = useRef(false)
   const anchoredRef = useRef(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const followBottomRef = useRef(true)
+  const touchYRef = useRef<number | null>(null)
   const anchorRowRef = useRef<HTMLDivElement>(null)
   // The follow snapshot's inclusive log cut. `session.page` rejects any
   // `throughSeq` the host did not hand out, so upward paging is only reachable
@@ -307,8 +310,36 @@ export function AskPanel(props: AskPanelProps) {
     setHasOlder(false)
     setLoadingOlder(false)
     cursorRef.current = null
-    if (scrollRef.current !== null) scrollRef.current.scrollTop = 0
+    if (scrollRef.current !== null && !followingIsDirect) scrollRef.current.scrollTop = 0
   }, [following])
+
+  // Direct threads have no fork seed or paged history. Open at the latest turn,
+  // then follow streaming text only until the reader scrolls away from the end.
+  useLayoutEffect(() => {
+    followBottomRef.current = true
+  }, [following])
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (followingIsDirect && visible && followBottomRef.current && el !== null) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [following, followingIsDirect, rows, visible])
+
+  // Markdown, images, disclosure toggles and panel resizing may change height
+  // without another stream frame. Observe only direct threads: fork sessions
+  // keep their separate seed-anchor and upward-pagination behavior.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    const content = el?.querySelector(`.${css.transcript}`)
+    if (!followingIsDirect || !visible || el === null || el === undefined || content == null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (followBottomRef.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [following, followingIsDirect, visible, rows.length])
 
   // Seed the per-ask channel + strategy selectors — and the model seat's drafted
   // default — from the configured values. One request feeds all.
@@ -473,6 +504,7 @@ export function AskPanel(props: AskPanelProps) {
   const onScroll = (): void => {
     const el = scrollRef.current
     if (el === null) return
+    if (followingIsDirect) followBottomRef.current = isNearBottom(el.scrollTop, el.scrollHeight, el.clientHeight)
     if (el.scrollTop <= 48) void loadOlder()
   }
 
@@ -675,7 +707,21 @@ export function AskPanel(props: AskPanelProps) {
         </div>
       )}
 
-      <div className={css.body} ref={scrollRef} onScroll={onScroll}>
+      <div
+        className={css.body}
+        ref={scrollRef}
+        onScroll={onScroll}
+        onWheel={event => { if (followingIsDirect && event.deltaY < 0) followBottomRef.current = false }}
+        onTouchStart={event => { touchYRef.current = event.touches[0]?.clientY ?? null }}
+        onTouchMove={event => {
+          const y = event.touches[0]?.clientY
+          if (followingIsDirect && y !== undefined && touchYRef.current !== null && y > touchYRef.current) followBottomRef.current = false
+          touchYRef.current = y ?? null
+        }}
+        onKeyDown={event => {
+          if (followingIsDirect && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) followBottomRef.current = false
+        }}
+      >
         {staleStatus && activeChildId !== null && (
           <div className={css.staleNotice}>
             <div className={css.emptyHint}>

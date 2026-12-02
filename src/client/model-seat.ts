@@ -48,7 +48,7 @@ export interface ModelSeatBinding {
 /** The answer-model half of the resolved config (all the seat needs). */
 export type ModelSeatConfig = Pick<
   SidebarqaConfigView,
-  'answerProvider' | 'answerModel' | 'answerReasoningEffort'
+  'answerModelSource' | 'answerProvider' | 'answerModel' | 'answerReasoningEffort'
 >
 
 /** The panel facts the binding is derived from. */
@@ -106,6 +106,6 @@ export function resolveModelSeat(input: ModelSeatInput): ModelSeatBinding {
   return {
     sessionId: input.parentSessionId,
     mode: 'draft',
-    value: input.pendingModel ?? configSelection(input.config),
+    value: input.pendingModel ?? (input.config?.answerModelSource === 'parent' ? null : configSelection(input.config)),
   }
 }

@@ -116,6 +116,31 @@ describe('summary selection payload and degradation', () => {
 })
 
 describe('model-safe independent follow-up orchestration', () => {
+  it('inherits the complete parent selection when configured, but allows a manual override', async () => {
+    vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS, answerModelSource: 'parent' })
+    const { session, ask } = mount()
+    await ask('trim')
+    expect(session.selectModel).toHaveBeenCalledWith({ sessionId: 'child', ...parentModel })
+    await ask('trim', { provider: 'manual', model: 'choice' })
+    expect(session.selectModel).toHaveBeenLastCalledWith({ sessionId: 'child', provider: 'manual', model: 'choice' })
+  })
+
+  it('rejects absent parent selection before creating a child', async () => {
+    vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS, answerModelSource: 'parent' })
+    vi.mocked(currentModelOf).mockReturnValue(undefined)
+    const { session, ask } = mount()
+    await expect(ask('trim')).rejects.toThrow('parent session model unavailable')
+    expect(session.create).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a failed inherited selection', async () => {
+    vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS, answerModelSource: 'parent' })
+    const { session, ask } = mount()
+    session.selectModel.mockResolvedValue(failure())
+    await expect(ask()).rejects.toThrow('select answer model failed')
+    expect(session.selectModel).toHaveBeenCalledOnce()
+    expect(session.prompt).not.toHaveBeenCalled()
+  })
   it.each(['trim', 'compressed'] as const)('pins the configured model before a %s prompt, touching only the child', async strategy => {
     const { session, ask, addChild } = mount()
     const result = await ask(strategy)

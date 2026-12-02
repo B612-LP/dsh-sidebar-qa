@@ -20,8 +20,9 @@
  */
 import type { Context, SidebarqaModelSelection } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
-import { sidebarqaApi, type AnswerRequest, type ContextResult, type SidebarqaConfigView } from './api.ts'
+import { SidebarqaApiError, sidebarqaApi, type AnswerRequest, type ContextResult, type SidebarqaConfigView } from './api.ts'
 import { currentModelOf } from './session-wire.ts'
+import { answerSelection } from './answer-selection.ts'
 import { buildDirectFirstMessage, followUpTitle, topicFromQuote } from './injection.ts'
 import { docQuoteLabel } from './doc-source.ts'
 import { promptsOf } from '../prompt-locale.ts'
@@ -142,8 +143,9 @@ export async function askDirect(
       ? docQuoteLabel(quote.doc)
       : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
 
-  let selection: SidebarqaModelSelection =
-    input.modelOverride ?? { provider: config.answerProvider, model: config.answerModel, reasoningEffort: config.answerReasoningEffort }
+  let selection = answerSelection(config,
+    config.answerModelSource === 'parent' && input.modelOverride === undefined ? currentModelOf(ctx, parentSessionId) : undefined,
+    input.modelOverride)
   if (selection.provider === '' || selection.model === '') {
     throw new Error('no answer model configured')
   }
@@ -187,6 +189,7 @@ export async function askDirect(
     text = ''
     reasoning = ''
     failure = undefined
+    let routeFailure = false
     onEvent?.({ type: 'attempt', threadId: id, attempt, model: `${selection.provider}/${selection.model}` })
     try {
       await sidebarqaApi.answer(
@@ -205,14 +208,24 @@ export async function askDirect(
         signal,
       )
     } catch (error) {
-      failure = signal?.aborted ? 'aborted' : error instanceof Error ? error.message : String(error)
+      if (signal?.aborted) {
+        failure = 'aborted'
+      } else if (error instanceof SidebarqaApiError && ['forbidden', 'http', 'network', 'protocol'].includes(error.code)) {
+        routeFailure = true
+        failure = error.code === 'forbidden' ? 'Answer request denied (403).'
+          : error.code === 'http' ? 'Answer request rejected by the server.'
+            : error.code === 'network' ? 'Answer request failed due to a network error.'
+              : 'Answer response failed a protocol check.'
+      } else {
+        failure = error instanceof Error ? error.message : String(error)
+      }
     }
     if (failure === undefined && text.trim() === '') failure = 'answer stream completed without answer text'
     if (failure === undefined) break
     const parent = currentModelOf(ctx, parentSessionId)
-    if (attempt === 1 && text.trim() === '' && reasoning === '' && input.modelOverride === undefined && !signal?.aborted
+    if (attempt === 1 && !routeFailure && text.trim() === '' && reasoning === '' && input.modelOverride === undefined && config.answerModelSource !== 'parent' && !signal?.aborted
       && parent !== undefined && (parent.provider !== selection.provider || parent.model !== selection.model)) {
-      console.warn('[dsh-sidebar-qa] direct answer model failed, retrying with the parent model:', failure)
+      console.warn('[dsh-sidebar-qa] direct answer model failed, retrying with the parent model')
       try {
         payload = answerRequest(parent, locale, messages)
       } catch (error) {

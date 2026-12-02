@@ -150,11 +150,12 @@ dsh plugin --profile web add <本仓库路径>
 | `summarizeProvider` | `''` | 摘要快速模型渠道；空 = 继承被追问会话的 provider |
 | `summarizeModel` | `deepseek-v4-flash` | 摘要快速无思考模型 |
 | `summarizeReasoningEffort` | `off` | 摘要思考模式（`off`/`high`/`max` 三档下拉） |
-| `answerProvider` | `deepseek-official` | 子对话回答模型渠道 |
+| `answerModelSource` | `configured` | 回答模型来源：`configured` 使用下方配置；`parent` 继承主对话当前模型与思考档位。直答每轮读取；会话模式在创建时继承，之后沿用子会话模型。手动选模型优先。 |
+| `answerProvider` | `deepseek-official` | 配置的回答模型渠道 |
 | `answerModel` | `deepseek-v4-flash` | 子对话回答模型 |
 | `answerReasoningEffort` | `off` | 子对话思考模式（`off`/`high`/`max` 三档下拉） |
 
-> 配置面板（`config-fields.ts`）只声明上述 8 项常用设置；压缩/标题的内部调参键（`summarizeBudgetTokens`、`recentWindowMessages`、`backgroundWindowMessages`、`titleBudgetTokens`）不在面板暴露，只能手写配置（profile 行，或老宿主的 `sidebarqa` 命名空间）。
+> 配置面板（`config-fields.ts`）提供上述常用设置；压缩/标题的内部调参键（`summarizeBudgetTokens`、`recentWindowMessages`、`backgroundWindowMessages`、`titleBudgetTokens`）不在面板暴露，只能手写配置（profile 行，或老宿主的 `sidebarqa` 命名空间）。
 
 > 压缩模式的下上文注入刻意保持轻量：旧背景压成**最多 3 句话**（目标 / 当前进度 / 未决事项），近期只保留最近 2 条且每段强截断（≤400 字符）；模型侧**从新到旧**提交，让当前进度落在注意力最强位置。摘要失败/无渠道时自动降级为「仅近期对话 + 引文 + 问题」，问答不中断；全量继承失败（主对话正在回答）时自动降级为压缩模式。
 
