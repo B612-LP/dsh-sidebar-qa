@@ -59,7 +59,7 @@ export const zh = {
   askDegradedToCompressed: '主对话正在回答中，已改用「压缩」模式，稍后可在主对话空闲时再试「全量继承」。',
   /** Direct channel: `inherit` needs a session to fork, so the first turn carried compressed background instead. */
   askDirectInheritUnavailable: '直答没有会话可继承，首条已按「压缩」带一段主对话背景。',
-  askModelFallback: '配置模型的首次请求或选择失败，已尝试主对话模型。本次使用：{model}；思考档位：{effort}。',
+  askModelFallback: '配置的模型路由在本机不可用，已改用主对话模型。本次使用：{model}；思考档位：{effort}。',
   askContextIncomplete: '部分上下文不可用，本次追问的上下文可能不完整。',
   /** Switcher row whose DSH session was archived: shown, labelled, not clickable. */
   askStaleArchived: '这条追问已在 DSH 中归档，无法再读取或继续。可在 DSH 的「已归档会话」里恢复，或从这里移除。',
@@ -197,7 +197,7 @@ export const en: Record<CopyKey, string> = {
   askSeedDividerMore: '↑ Inherited main-conversation history — scroll up to load more',
   askDegradedToCompressed: 'The main conversation is still answering, so "Compressed" was used instead. Try "Inherit full history" again once it is idle.',
   askDirectInheritUnavailable: 'A direct answer has no conversation to inherit, so the first turn carried compressed background instead.',
-  askModelFallback: 'The configured model request or selection failed; the main conversation model was tried. Used: {model}; reasoning: {effort}.',
+  askModelFallback: 'The configured model route is unavailable on this host, so the main conversation model was used instead. Used: {model}; reasoning: {effort}.',
   askContextIncomplete: 'Some context is unavailable. This follow-up may have incomplete context.',
   askStaleArchived: 'This follow-up is archived in DSH, so it can no longer be read or continued. Restore it from DSH\'s archived sessions, or remove it here.',
   askStaleDeleted: 'This follow-up session no longer exists (deleted). You can remove it here.',

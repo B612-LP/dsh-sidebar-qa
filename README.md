@@ -139,6 +139,7 @@ dsh plugin --profile web add <本仓库路径>
 >
 > 两种形态由 `src/settings-face.ts` **结构探测**（优先 `configure` + `describe/update` 的条目表单能力，再回退 legacy `register`）互斥选择；宿主两个都没有时写入会返回 503，并**按原因给出具体文案**（`no-entry`：宿主按条目 id 编辑配置、但本插件认不出自己的行；`no-form`：两形都没有）——追问功能不受影响。
 > Flash 模型名按运行期目录兼容：仅当所配名称不存在且另一名称已公布时，在 `deepseek-v4-flash` / `deepseek-flash` 之间切换，适用于回答、摘要和标题。不改写保存值，保留已有目录项与自定义模型。
+> 回答路由在本机不可用时（渠道未启用/未配置，宿主没有对应适配器）不会直接报错：插件先改用主对话模型，主对话也没有模型时用宿主默认模型，并在面板提示本次实际使用的模型与思考档位。
 
 
 下表是可逐项编辑的 8 个常用键（`Config` schema 共 12 个字段，压缩/标题的 4 个内部参数见下方说明）。面板里逐项编辑这些字段——文本行 blur/Enter 提交，数字行按区间钳制，写入经 `/sidebarqa/api/config.update` 带 revision 乐观锁（多窗口冲突时提示重试），回答/摘要的模型渠道与模型为下拉框（选项来自运行时已配置的渠道）；直接手写 YAML / 该 profile 行也完全等效。
@@ -151,8 +152,8 @@ dsh plugin --profile web add <本仓库路径>
 | `summarizeModel` | `deepseek-v4-flash` | 摘要快速无思考模型 |
 | `summarizeReasoningEffort` | `off` | 摘要思考模式（`off`/`high`/`max` 三档下拉） |
 | `answerModelSource` | `configured` | 回答模型来源：`configured` 使用下方配置；`parent` 继承主对话当前模型与思考档位。直答每轮读取；会话模式在创建时继承，之后沿用子会话模型。手动选模型优先。 |
-| `answerProvider` | `deepseek-official` | 配置的回答模型渠道 |
-| `answerModel` | `deepseek-v4-flash` | 子对话回答模型 |
+| `answerProvider` | `''` | 回答模型渠道；空 = 跟随主对话模型（主对话也没有模型时用宿主默认模型） |
+| `answerModel` | `''` | 回答模型；空 = 跟随主对话模型 |
 | `answerReasoningEffort` | `off` | 子对话思考模式（`off`/`high`/`max` 三档下拉） |
 
 > 配置面板（`config-fields.ts`）提供上述常用设置；压缩/标题的内部调参键（`summarizeBudgetTokens`、`recentWindowMessages`、`backgroundWindowMessages`、`titleBudgetTokens`）不在面板暴露，只能手写配置（profile 行，或老宿主的 `sidebarqa` 命名空间）。
@@ -167,6 +168,7 @@ dsh-sidebar-qa (bundle: dsh.bundle + package.json#dsh.client)
 ├── src/summarize.ts        表面文本抽取 + 流组装（纯函数，可测）
 ├── src/title.ts            标题提示词 + 规范化 + Q+A 输入框定（纯函数，可测）
 ├── src/config.ts           插件 Config schema（12 字段全部 volatile）+ 默认值
+├── src/route.ts            回答路由解析：模型别名改写 + 本机路由注册判定 + 不可用时的兜底替换（纯函数，可测）
 ├── src/live-config.ts      读运行期活引用（纯函数，可测）
 ├── src/settings-face.ts    设置接缝结构探测：命名空间（≤0.1.6）/ profile 条目 id（≥0.1.7）
 ├── src/prompt-locale.ts    模型侧 zh/en 提示词词表 + 问题标记注册表（两半共享，纯函数，可测）
@@ -189,6 +191,7 @@ dsh-sidebar-qa (bundle: dsh.bundle + package.json#dsh.client)
     ├── ModelSelect.tsx      模型选择（双层菜单三态：提交 / 草稿 / 只读）
     ├── model-menu.ts        模型目录扁平化/选中解析 + 有效强度与去重判定（纯函数，可测）
     ├── model-seat.ts        模型座绑定（读哪个会话、提交还是草稿、显示什么，纯函数，可测）
+    ├── model-default.ts     宿主默认模型读取（remote.modelCatalog().default，纯函数，可测）
     ├── ContextMeter.tsx     context 占用环（contextPressure 投影 + breakdown 面板）
     ├── context-meter.ts     占用百分比/紧凑 token 格式化（纯函数，可测）
     ├── ask-mode.ts         面板视图模式判定 resolveAskMode（纯函数，可测）

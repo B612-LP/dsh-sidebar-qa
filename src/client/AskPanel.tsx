@@ -562,25 +562,26 @@ export function AskPanel(props: AskPanelProps) {
             }
           },
         )
+        // The notes of this ask: what the user should know about it. They are
+        // shown for EVERY turn — a fallback on the third turn is just as
+        // visible as one on the first.
+        const notes = [
+          ...(threadId === null && effectiveConfig.historyStrategy === 'inherit' ? [t('askDirectInheritUnavailable')] : []),
+          ...(result.degraded ? [t('askContextIncomplete')] : []),
+          ...(result.modelFallback && result.acceptedSelection !== undefined
+            ? [t('askModelFallback', {
+                model: `${result.acceptedSelection.provider}/${result.acceptedSelection.model}`,
+                effort: result.acceptedSelection.reasoningEffort ?? t('modelProviderDefault'),
+              })]
+            : []),
+        ]
         if (threadId === null) {
-          // `inherit` has nothing to fork on this channel — say so rather than
-          // let a compressed first turn pass for a full one.
-          const notes = [
-            ...(effectiveConfig.historyStrategy === 'inherit' ? [t('askDirectInheritUnavailable')] : []),
-            ...(result.degraded ? [t('askContextIncomplete')] : []),
-            ...(result.modelFallback && result.acceptedSelection !== undefined
-              ? [t('askModelFallback', {
-                  model: `${result.acceptedSelection.provider}/${result.acceptedSelection.model}`,
-                  effort: result.acceptedSelection.reasoningEffort ?? t('modelProviderDefault'),
-                })]
-              : []),
-          ]
-          if (notes.length > 0) setStrategyNote(notes.join(' '))
           store.setPendingQuote(sessionId, null)
           // Consume a meta-carried quote after it was sent, so refocusing the
           // tab (or a page reload, where the meta persists) never resurfaces it.
           consumeMeta()
         }
+        if (notes.length > 0) setStrategyNote(notes.join(' '))
         setPhase('answering')
       } else if (following === null) {
         // ── session channel: a real follow-up session ────────────────────────

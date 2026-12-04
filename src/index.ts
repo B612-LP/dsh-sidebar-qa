@@ -57,7 +57,7 @@ import {
   titleSystem,
 } from './title.ts'
 import { promptLocaleOf } from './prompt-locale.ts'
-import { catalogModelId } from './model-compat.ts'
+import { resolveAnswerRoute, resolveModelId } from './route.ts'
 import { disconnectSignal, parseDirectAnswerRequest, streamDirectAnswer } from './direct-answer.ts'
 import type {
   SidebarqaCatalog,
@@ -141,20 +141,6 @@ function randomId(): string {
   const cryptoLike = globalThis.crypto as { randomUUID?: () => string } | undefined
   if (cryptoLike?.randomUUID) return cryptoLike.randomUUID()
   return `sq-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-/**
- * Resolve a configured model id against the provider's catalog at use time
- * (only the known DeepSeek aliases need it; anything else passes through).
- * Never throws — an unreachable catalog falls back to the configured id.
- */
-async function resolveModelId(llm: SidebarqaLlmService, provider: string, model: string): Promise<string> {
-  if (model !== 'deepseek-v4-flash' && model !== 'deepseek-flash') return model
-  try {
-    return catalogModelId(model, await llm.listModels(provider))
-  } catch {
-    return model
-  }
 }
 
 /** Build a user-role message carrying the surface text. */
@@ -663,9 +649,17 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
           // gets the JSON envelope), then committed to NDJSON until it ends.
           const request = parseDirectAnswerRequest(payload)
           if (answerAbort!.signal.aborted) return
-          request.model = await resolveModelId(ctx.llm, request.provider, request.model)
+          // Resolve the route BEFORE streaming: a provider that is not
+          // registered on this host cannot answer at all, so the request falls
+          // back to the client's suggested route (the main conversation's
+          // model) when that one is alive. The substitution is reported in the
+          // stream's `start` frame, never silently.
+          const resolution = await resolveAnswerRoute(ctx.llm, request, request.fallback)
+          request.provider = resolution.route.provider
+          request.model = resolution.route.model
+          request.reasoningEffort = resolution.route.reasoningEffort
           if (answerAbort!.signal.aborted || res.destroyed) return
-          await streamDirectAnswer(ctx.llm, request, res, answerAbort!.signal)
+          await streamDirectAnswer(ctx.llm, request, res, answerAbort!.signal, resolution.fallback)
           return
         }
         const handler = api[method]

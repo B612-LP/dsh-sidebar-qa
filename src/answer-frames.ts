@@ -24,10 +24,25 @@ export interface SidebarqaAnswerUsage {
   reasoningTokens?: number
 }
 
+/**
+ * The route that answered INSTEAD of the requested one.
+ *
+ * Set on the `start` frame when the requested route was not registered on this
+ * host and an alternative (the main conversation's model) took over. The panel
+ * shows it, so a silent substitution is visible instead of mysterious.
+ */
+export interface SidebarqaAnswerFallback {
+  provider: string
+  model: string
+  reasoningEffort?: string
+  /** Why the requested route was not used. */
+  reason: string
+}
+
 /** One line of the answer stream. */
 export type SidebarqaAnswerFrame =
   /** The stream opened; `model` is the `provider/model` that is answering. */
-  | { type: 'start'; model: string }
+  | { type: 'start'; model: string; fallback?: SidebarqaAnswerFallback }
   /** One assistant text delta (concatenate in order). */
   | { type: 'delta'; text: string }
   /** One assistant reasoning delta, separate from answer text. */
@@ -54,10 +69,16 @@ export function parseAnswerFrame(line: string): SidebarqaAnswerFrame | undefined
   if (trimmed === '') return undefined
   const raw = JSON.parse(trimmed) as unknown
   if (raw === null || typeof raw !== 'object') throw new Error('malformed answer frame')
-  const record = raw as { type?: unknown; model?: unknown; text?: unknown; usage?: unknown; failure?: unknown }
+  const record = raw as { type?: unknown; model?: unknown; text?: unknown; usage?: unknown; failure?: unknown; fallback?: unknown }
   switch (record.type) {
-    case 'start':
-      return { type: 'start', model: typeof record.model === 'string' ? record.model : '' }
+    case 'start': {
+      const fallback = answerFallbackOf(record.fallback)
+      return {
+        type: 'start',
+        model: typeof record.model === 'string' ? record.model : '',
+        ...(fallback === undefined ? {} : { fallback }),
+      }
+    }
     case 'delta':
       return { type: 'delta', text: typeof record.text === 'string' ? record.text : '' }
     case 'reasoning-delta':
@@ -68,6 +89,24 @@ export function parseAnswerFrame(line: string): SidebarqaAnswerFrame | undefined
       return { type: 'end', ...(typeof record.failure === 'string' && record.failure !== '' ? { failure: record.failure } : {}) }
     default:
       throw new Error(`unknown answer frame type ${JSON.stringify(record.type)}`)
+  }
+}
+
+/**
+ * Read the fallback note of a `start` frame. A malformed or partial note is
+ * DROPPED (the frame stays valid): the note is an explanation, never a
+ * reason to break the answer stream.
+ */
+function answerFallbackOf(raw: unknown): SidebarqaAnswerFallback | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const record = raw as { provider?: unknown; model?: unknown; reasoningEffort?: unknown; reason?: unknown }
+  if (typeof record.provider !== 'string' || record.provider === '') return undefined
+  if (typeof record.model !== 'string' || record.model === '') return undefined
+  return {
+    provider: record.provider,
+    model: record.model,
+    ...(typeof record.reasoningEffort === 'string' && record.reasoningEffort !== '' ? { reasoningEffort: record.reasoningEffort } : {}),
+    reason: typeof record.reason === 'string' ? record.reason : '',
   }
 }
 

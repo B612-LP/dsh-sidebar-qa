@@ -163,8 +163,14 @@ export function ConfigPanel(): ReactElement {
       // first model (or the previous model when the new channel still serves
       // it), so a channel switch never leaves a stale model routed elsewhere.
       const providers = catalog?.providers ?? []
-      const chosen = providers.find(provider => provider.provider === raw)
       const previousModel = String(current?.answerModel ?? '')
+      if (raw === CATALOG_INHERIT_VALUE) {
+        // Back to "follow the main conversation": keep the saved model for a
+        // later switch back.
+        commit({ answerProvider: raw })
+        return raw
+      }
+      const chosen = providers.find(provider => provider.provider === raw)
       const stillServed = chosen?.models.some(model => model.id === previousModel) ?? false
       const nextModel = stillServed || chosen === undefined
         ? previousModel

@@ -13,7 +13,12 @@ vi.mock('../src/client/api.ts', async importOriginal => ({
 vi.mock('../src/client/session-wire.ts', () => ({ currentModelOf: vi.fn() }))
 
 const ctx = {} as Context
-const config = { ...SIDEBARQA_DEFAULTS, historyStrategy: 'trim' as const }
+const config = {
+  ...SIDEBARQA_DEFAULTS, historyStrategy: 'trim' as const,
+  answerProvider: 'configured-route', answerModel: 'configured-model',
+}
+/** The same config with nothing pinned: the main conversation decides. */
+const unpinned = { ...config, answerProvider: '', answerModel: '' }
 const input = { parentSessionId: 'main', threadId: null, quote: { text: 'quoted' }, question: 'why?' }
 
 beforeEach(() => {
@@ -54,6 +59,34 @@ describe('direct multi-turn orchestration', () => {
     expect(calls[0]?.[0]).toMatchObject({ provider: 'p', model: 'm', reasoningEffort: 'high' })
     expect(calls[1]?.[0]).toMatchObject({ provider: 'q', model: 'n', reasoningEffort: 'max' })
     expect(calls[2]?.[0]).toMatchObject({ provider: 'manual', model: 'x' })
+  })
+
+  it('follows the main conversation when no route is pinned', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
+    await askDirect(ctx, store, unpinned, input)
+    expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
+  })
+
+  it('uses the host default when nothing is pinned and the main conversation has no model', async () => {
+    const store = createSidebarqaStore()
+    const hostDefault = { provider: 'host-default-route', model: 'host-default-model' }
+    const withRemote = {
+      remote: { session: { modelCatalog: vi.fn().mockResolvedValue({ ok: true, value: { default: hostDefault, routableProviders: [], groups: [], failures: [] } }) } },
+    } as unknown as Context
+    vi.mocked(currentModelOf).mockReturnValue(undefined)
+    await askDirect(withRemote, store, unpinned, input)
+    expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject(hostDefault)
+  })
+
+  it('suggests the main conversation route with a pinned request, for the host to accept or refuse', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
+    await askDirect(ctx, store, config, input)
+    expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject({
+      provider: 'configured-route', model: 'configured-model',
+      fallback: { provider: 'parent', model: 'pm', reasoningEffort: 'high' },
+    })
   })
 
   it('rejects missing parent inheritance before creating a thread', async () => {

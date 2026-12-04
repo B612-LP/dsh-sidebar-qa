@@ -136,6 +136,7 @@ Configuration goes through DSH's settings service: the plugin exports its own `C
 > The two shapes are chosen **by structure** in `src/settings-face.ts`: entry forms (`configure` + `describe/update`) take precedence even when legacy `register` also exists; namespace registration is the fallback. When a host has neither, a write answers 503 with copy that names the actual reason (`no-entry`: the host edits configuration by entry id but this plugin cannot name its own row; `no-form`: neither shape exists). Follow-ups are unaffected either way.
 >
 > Answer, summary and title calls resolve `deepseek-v4-flash` / `deepseek-flash` against the provider catalog only when the configured id is missing and the alternate exists. Stored settings and custom model ids are preserved.
+> An answer route that is unavailable on this host (channel disabled or not configured — the host has no adapter for it) never fails outright: the plugin answers with the main conversation's model, falls back to the host's default model when that one has none either, and says which model and reasoning effort it actually used.
 
 The table below lists the 8 commonly edited keys (the `Config` schema has 12 fields; the 4 compression/title internals are described below). In the panel you can edit those fields row by row — text rows commit on blur/Enter, number rows clamp to their range, and writes go through `/sidebarqa/api/config.update` with a revision optimistic lock (a conflict across windows prompts a retry); the answer/summary channel and model rows are dropdowns fed from the channels configured at runtime. Hand-editing the YAML / that profile row is exactly equivalent.
 
@@ -146,8 +147,8 @@ The table below lists the 8 commonly edited keys (the `Config` schema has 12 fie
 | `summarizeProvider` | `''` | Summary fast-model channel; empty = inherit the asked session's provider |
 | `summarizeModel` | `deepseek-v4-flash` | Summary fast no-thinking model |
 | `summarizeReasoningEffort` | `off` | Summary reasoning effort (`off`/`high`/`max` dropdown) |
-| `answerProvider` | `deepseek-official` | Follow-up answer model channel |
-| `answerModel` | `deepseek-v4-flash` | Follow-up answer model |
+| `answerProvider` | `''` | Answer model channel; empty = follow the main conversation (the host's default model when the main conversation has none) |
+| `answerModel` | `''` | Answer model; empty = follow the main conversation |
 | `answerReasoningEffort` | `off` | Follow-up reasoning effort (`off`/`high`/`max` dropdown) |
 
 > The config panel (`config-fields.ts`) declares only those 8 common settings; the compression/title internals (`summarizeBudgetTokens`, `recentWindowMessages`, `backgroundWindowMessages`, `titleBudgetTokens`) are not exposed there and are settable only by hand (the profile row, or the `sidebarqa` namespace on an older host).
@@ -162,6 +163,7 @@ dsh-sidebar-qa (bundle: dsh.bundle + package.json#dsh.client)
 ├── src/summarize.ts        surface-text extraction + stream assembly (pure, tested)
 ├── src/title.ts            title prompt + normalization + Q+A input framing (pure, tested)
 ├── src/config.ts           the plugin Config schema (12 volatile fields) + defaults
+├── src/route.ts            answer-route resolution: model alias rewrite + route registration check + fallback replacement (pure, tested)
 ├── src/live-config.ts      reading the runtime's live config refs (pure, tested)
 ├── src/settings-face.ts    settings-seam structural probe: namespace (≤0.1.6) / profile entry id (≥0.1.7)
 ├── src/prompt-locale.ts    model-facing zh/en prompt bundles + question-marker registry (shared, pure, tested)
@@ -184,6 +186,7 @@ dsh-sidebar-qa (bundle: dsh.bundle + package.json#dsh.client)
     ├── ModelSelect.tsx      model seat (two-level menu, three modes: commit / draft / read-only)
     ├── model-menu.ts        catalog flattening/selection resolution + effective effort and no-op detection (pure, tested)
     ├── model-seat.ts        seat binding (which session it reads, commit vs draft, what it shows; pure, tested)
+    ├── model-default.ts     host default model lookup (remote.modelCatalog().default; pure, tested)
     ├── ContextMeter.tsx     context-occupancy ring (contextPressure projection + breakdown panel)
     ├── context-meter.ts     occupancy percentage / compact token formatting (pure, tested)
     ├── ask-mode.ts          panel view mode (`resolveAskMode`, pure, tested)

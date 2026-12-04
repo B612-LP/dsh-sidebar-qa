@@ -122,6 +122,7 @@ describe('configFields', () => {
 describe('providerOptionsOf', () => {
   it('maps catalog providers to select options in catalog order', () => {
     expect(providerOptionsOf(CATALOG.providers, 'answerProvider')).toEqual([
+      { value: CATALOG_INHERIT_VALUE, label: t('cfgCatalogInherit') },
       { value: 'deepseek-official', label: 'DeepSeek' },
       { value: 'openai', label: 'OpenAI' },
     ])
@@ -139,7 +140,9 @@ describe('providerOptionsOf', () => {
     expect(providerOptionsOf([], 'summarizeProvider')).toEqual([
       { value: CATALOG_INHERIT_VALUE, label: t('cfgCatalogInherit') },
     ])
-    expect(providerOptionsOf([], 'answerProvider')).toEqual([])
+    expect(providerOptionsOf([], 'answerProvider')).toEqual([
+      { value: CATALOG_INHERIT_VALUE, label: t('cfgCatalogInherit') },
+    ])
   })
 })
 

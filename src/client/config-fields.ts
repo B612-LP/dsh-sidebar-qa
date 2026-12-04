@@ -126,18 +126,20 @@ export function coerceNumberField(raw: string, min?: number, max?: number): numb
 }
 
 /**
- * The provider catalog row's choices, in provider order. The summarize channel
- * prepends its "inherit the asked session" sentinel (empty value) so the
- * default `''` stays selectable from the dropdown.
+ * The provider catalog row's choices, in provider order. Both model channels
+ * prepend their "inherit the asked session" sentinel (empty value) so the
+ * default `''` stays selectable from the dropdown — an empty answer provider
+ * means "follow the main conversation", an empty summarize provider means
+ * "summarize on the asked session's channel".
  * @param catalog - the live model catalog.
- * @param source - the row's role; only `summarizeProvider` gets the inherit entry.
+ * @param source - the row's role; the two provider rows get the inherit entry.
  */
 export function providerOptionsOf(
   catalog: readonly SidebarqaCatalogProvider[],
   source: string,
 ): ConfigFieldOption[] {
   const rows = catalog.map(provider => ({ value: provider.provider, label: provider.displayName }))
-  if (source === 'summarizeProvider') {
+  if (source === 'summarizeProvider' || source === 'answerProvider') {
     return [{ value: CATALOG_INHERIT_VALUE, label: t('cfgCatalogInherit') }, ...rows]
   }
   return rows

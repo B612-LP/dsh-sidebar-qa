@@ -71,6 +71,22 @@ describe('direct answer host and frames', () => {
     expect(parseAnswerFrame('{"type":"usage","usage":{"inputTokens":3,"outputTokens":"9","extra":7}}')).toEqual({ type: 'usage', usage: { inputTokens: 3 } })
     expect(() => parseAnswerFrame('{"type":"unknown"}')).toThrow()
   })
+
+  it('validates the suggested fallback route of a request', () => {
+    expect(parseDirectAnswerRequest({ ...payload, fallback: { provider: 'other', model: 'other-model' } }).fallback).toEqual({ provider: 'other', model: 'other-model' })
+    expect(parseDirectAnswerRequest({ ...payload, fallback: { provider: '', model: 'other-model' } }).fallback).toBeUndefined()
+    expect(() => parseDirectAnswerRequest({ ...payload, fallback: { provider: 'other' } })).toThrow()
+    expect(() => parseDirectAnswerRequest({ ...payload, fallback: 'other' })).toThrow()
+  })
+
+  it('reports the replaced route in the start frame, and the frame survives a round-trip', async () => {
+    const llm = { stream: async function* () { yield { type: 'text-delta', index: 0, text: '答' } } } as unknown as SidebarqaLlmService
+    const fallback = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high', reason: 'provider "deepseek-official" is not registered on this host' }
+    const frames = []
+    for await (const frame of directAnswerFrames(llm, parseDirectAnswerRequest(payload), new AbortController().signal, fallback)) frames.push(frame)
+    expect(frames[0]).toEqual({ type: 'start', model: 'p/m', fallback })
+    expect(parseAnswerFrame(encodeAnswerFrame(frames[0]!))).toEqual({ type: 'start', model: 'p/m', fallback })
+  })
 })
 
 afterEach(() => vi.unstubAllGlobals())

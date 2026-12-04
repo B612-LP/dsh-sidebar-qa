@@ -15,12 +15,18 @@
  * says so (`strategy`) — the panel surfaces it instead of hiding the loss.
  *
  * The selected model is attempted once; failures are retained for the panel.
+ * When the host has no adapter for the requested route it answers with the
+ * main conversation's model instead — the request carries that route as a
+ * SUGGESTION, the host decides, and the substitution is reported back
+ * (`modelFallback` / `acceptedSelection`) so the panel can say which model
+ * really answered.
  */
 import type { Context, SidebarqaModelSelection } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
 import { SidebarqaApiError, sidebarqaApi, type AnswerRequest, type ContextResult, type SidebarqaConfigView } from './api.ts'
 import { currentModelOf } from './session-wire.ts'
 import { answerSelection } from './answer-selection.ts'
+import { hostDefaultModel } from './model-default.ts'
 import { buildDirectFirstMessage, followUpTitle, topicFromQuote } from './injection.ts'
 import { docQuoteLabel } from './doc-source.ts'
 import { promptsOf } from '../prompt-locale.ts'
@@ -91,19 +97,30 @@ const MAX_REQUEST_BYTES = 900 * 1024
 const MAX_TURN_CHARS = 48_000
 const MAX_MESSAGES = 60
 
-/** Build a bounded wire-only window; never mutate the saved transcript. */
-function answerRequest(selection: SidebarqaModelSelection, locale: string, messages: AnswerRequest['messages']): AnswerRequest {
-  if (messages.some(message => message.text.length > MAX_TURN_CHARS)) {
-    throw new Error('direct answer message exceeds 48000 characters')
-  }
+/** The size of one wire request, in UTF-8 bytes. */
+function requestBytes(request: AnswerRequest): number {
+  return new TextEncoder().encode(JSON.stringify(request)).byteLength
+}
+
+/**
+ * Build a bounded wire-only window; never mutate the saved transcript.
+ *
+ * The first question and the newest turn are mandatory; older turns may be
+ * omitted from the wire without changing the stored transcript.
+ */
+function boundedWindow(
+  route: SidebarqaModelSelection,
+  locale: string,
+  messages: AnswerRequest['messages'],
+): AnswerRequest['messages'] {
   const first = messages[0]
   const last = messages.at(-1)
   if (first === undefined || last === undefined) throw new Error('direct answer has no question')
   const middle = messages.slice(1, -1)
   const request = (window: AnswerRequest['messages']): AnswerRequest => ({
-    provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort, messages: window, locale,
+    provider: route.provider, model: route.model, reasoningEffort: route.reasoningEffort, messages: window, locale,
   })
-  const size = (value: AnswerRequest) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+  const size = (value: AnswerRequest) => requestBytes(value)
   const mandatory = messages.length === 1 ? [first] : [first, last]
   if (size(request(mandatory)) > MAX_REQUEST_BYTES) throw new Error('direct answer request exceeds size limit')
   let window = messages.length === 1 ? mandatory : [first, ...middle, last]
@@ -114,7 +131,58 @@ function answerRequest(selection: SidebarqaModelSelection, locale: string, messa
     while (end < window.length - 1 && window[end]?.role === 'assistant') end++
     window = [first, ...window.slice(end)]
   }
-  return request(window)
+  return window
+}
+
+/** Build the wire request for one route. */
+function answerRequest(
+  selection: SidebarqaModelSelection,
+  locale: string,
+  messages: AnswerRequest['messages'],
+  fallback?: AnswerRequest['fallback'],
+): AnswerRequest {
+  const request: AnswerRequest = {
+    provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort,
+    messages: boundedWindow(selection, locale, messages), locale,
+    ...(fallback === undefined ? {} : { fallback }),
+  }
+  if (requestBytes(request) > MAX_REQUEST_BYTES) throw new Error('direct answer request exceeds size limit')
+  return request
+}
+
+/** One turn is too long for the wire — rejected before anything else happens. */
+function assertTurnSizes(messages: AnswerRequest['messages']): void {
+  if (messages.some(message => message.text.length > MAX_TURN_CHARS)) {
+    throw new Error('direct answer message exceeds 48000 characters')
+  }
+}
+
+/** The route the config pins, when it pins one. */
+function pinnedRouteOf(config: SidebarqaConfigView): SidebarqaModelSelection | undefined {
+  if (config.answerProvider === '' || config.answerModel === '') return undefined
+  return { provider: config.answerProvider, model: config.answerModel, reasoningEffort: config.answerReasoningEffort }
+}
+
+/**
+ * The alternative route to suggest to the host: the main conversation's model.
+ *
+ * It travels WITH the request (the host decides whether it may answer) and
+ * only when it differs from the requested route — a suggestion equal to the
+ * request is noise. The user's explicit pick is never replaced by it: the
+ * host only takes the suggestion when the requested route has no adapter.
+ */
+function fallbackRouteOf(
+  parent: SidebarqaModelSelection | undefined,
+  selection: SidebarqaModelSelection,
+): AnswerRequest['fallback'] {
+  if (parent === undefined) return undefined
+  if (parent.provider === '' || parent.model === '') return undefined
+  if (parent.provider === selection.provider && parent.model === selection.model) return undefined
+  return {
+    provider: parent.provider,
+    model: parent.model,
+    ...(parent.reasoningEffort === undefined ? {} : { reasoningEffort: parent.reasoningEffort }),
+  }
 }
 
 /**
@@ -138,13 +206,6 @@ export async function askDirect(
     : quote.doc !== undefined
       ? docQuoteLabel(quote.doc)
       : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
-
-  const selection = answerSelection(config,
-    config.answerModelSource === 'parent' && input.modelOverride === undefined ? currentModelOf(ctx, parentSessionId) : undefined,
-    input.modelOverride)
-  if (selection.provider === '' || selection.model === '') {
-    throw new Error('no answer model configured')
-  }
 
   // ── thread + user turn ───────────────────────────────────────────────────
   let id: string
@@ -170,7 +231,22 @@ export async function askDirect(
       .map(({ role, text }) => ({ role, text }))
   }
   const messages: AnswerRequest['messages'] = [...previous, { role: 'user', text: userText }]
-  const payload = answerRequest(selection, locale, messages)
+  // The turn is measured BEFORE any route is read: an oversized ask must not
+  // touch the store, and it must not depend on a model that may not exist.
+  assertTurnSizes(messages)
+  const pinned = pinnedRouteOf(config)
+  if (pinned !== undefined) boundedWindow(pinned, locale, messages)
+
+  // The route to answer with: the panel pick, the pinned route, the main
+  // conversation's model — and, when nothing is pinned and the main
+  // conversation has no model of its own, the host's own default. The parent's
+  // model is also the route the host may use when the requested one has no
+  // adapter on this host.
+  const parentModel = currentModelOf(ctx, parentSessionId)
+  let selection = answerSelection(config, parentModel, input.modelOverride)
+  if (selection === undefined) selection = await hostDefaultModel(ctx.remote?.session)
+  if (selection === undefined) throw new Error('no answer model configured')
+  const payload = answerRequest(selection, locale, messages, fallbackRouteOf(parentModel, selection))
   if (threadId === null) id = store.createDirectThread(parentSessionId, title).id
   onEvent?.({ type: 'thread', threadId: id, title: store.directThreadOf(id)?.title ?? '' })
   store.appendDirectMessages(id, [{ role: 'user', text: userText }])
@@ -180,6 +256,10 @@ export async function askDirect(
   let text = ''
   let reasoning = ''
   let failure: string | undefined
+  // The host reports a substitution on the `start` frame: the requested route
+  // had no adapter on this host and the alternative answered instead.
+  let modelFallback = false
+  let acceptedSelection: SidebarqaModelSelection | undefined
   onEvent?.({ type: 'attempt', threadId: id, attempt: 1, model: `${selection.provider}/${selection.model}` })
   try {
     await sidebarqaApi.answer(
@@ -191,6 +271,13 @@ export async function askDirect(
         } else if (frame.type === 'reasoning-delta') {
           reasoning += frame.text
           onEvent?.({ type: 'reasoning-delta', threadId: id, text: frame.text })
+        } else if (frame.type === 'start' && frame.fallback !== undefined) {
+          modelFallback = true
+          acceptedSelection = {
+            provider: frame.fallback.provider,
+            model: frame.fallback.model,
+            ...(frame.fallback.reasoningEffort === undefined ? {} : { reasoningEffort: frame.fallback.reasoningEffort }),
+          }
         } else if (frame.type === 'end' && frame.failure !== undefined) {
           failure = frame.failure
         }
@@ -216,6 +303,7 @@ export async function askDirect(
     parentSessionId,
     strategy,
     degraded,
+    ...(modelFallback ? { modelFallback: true, acceptedSelection } : {}),
     ...(failure === undefined ? {} : { failure }),
   }
 }

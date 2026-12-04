@@ -54,6 +54,13 @@ interface HostFaces {
   sessionQuery?: unknown
 }
 
+/** Build live config refs for a plain config value. */
+function liveConfigOf(value: SidebarqaConfig): SidebarqaLiveConfig {
+  return Object.fromEntries(Object.keys(value).map(key => [key, {
+    get: () => value[key as keyof SidebarqaConfig],
+  }])) as SidebarqaLiveConfig
+}
+
 describe('issue #23 config read/write and effective model', () => {
   const headers = { host: '127.0.0.1' }
 
@@ -90,6 +97,7 @@ describe('issue #23 config read/write and effective model', () => {
   it.each(['deepseek-v4-flash', 'deepseek-flash'])('uses the served %s id for answer, compression and title', async (id) => {
     const stream = vi.fn(async function* (_options: { model: string }) { yield { type: 'text-delta', index: 0, text: 'topic' } })
     const call = mount({
+      config: liveConfigOf({ ...SIDEBARQA_DEFAULTS, answerProvider: 'deepseek-official', answerModel: 'deepseek-v4-flash' }),
       llm: { listModels: async () => [{ id }], stream },
       sessionQuery: { readSurface: async () => ({ capturedThroughSeq: 4, events: [
         { type: 'user/message', data: { content: [{ type: 'text', text: 'one' }] } },

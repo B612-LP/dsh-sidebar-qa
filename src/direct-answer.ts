@@ -16,9 +16,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { encodeAnswerFrame, type SidebarqaAnswerFrame, type SidebarqaAnswerUsage, normalizeAnswerUsage } from './answer-frames.ts'
+import { encodeAnswerFrame, type SidebarqaAnswerFallback, type SidebarqaAnswerFrame, type SidebarqaAnswerUsage, normalizeAnswerUsage } from './answer-frames.ts'
 import type { SidebarqaLlmMessage, SidebarqaLlmService } from './context-types.ts'
 import { type PromptLocale, promptLocaleOf, promptsOf } from './prompt-locale.ts'
+import type { SidebarqaRoute } from './route.ts'
 import { SidebarqaError, beginNdjson, requireString, writeNdjsonLine } from './wire.ts'
 
 /** One stored turn of a direct thread as the client sends it. */
@@ -32,6 +33,14 @@ export interface DirectAnswerRequest {
   provider: string
   model: string
   reasoningEffort?: string
+  /**
+   * The alternative route the client suggests (its main conversation's model).
+   *
+   * It is only ever USED when the requested route is not registered on this
+   * host — see `resolveAnswerRoute` in `src/route.ts`. The client sends it so
+   * the host can answer with a live route instead of failing; the host decides.
+   */
+  fallback?: SidebarqaRoute
   /** The whole thread so far; the LAST turn is the question being asked. */
   messages: readonly DirectAnswerTurn[]
   locale: PromptLocale
@@ -57,6 +66,7 @@ export function parseDirectAnswerRequest(payload: unknown): DirectAnswerRequest 
   if (effort !== undefined && (typeof effort !== 'string' || effort === '')) {
     throw new SidebarqaError('bad-request', 'invalid "reasoningEffort"')
   }
+  const fallback = routeOf(record.fallback)
   const rawMessages = record.messages
   if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
     throw new SidebarqaError('bad-request', '"messages" must be a non-empty array')
@@ -83,11 +93,38 @@ export function parseDirectAnswerRequest(payload: unknown): DirectAnswerRequest 
     provider,
     model,
     ...(effort === undefined ? {} : { reasoningEffort: effort }),
+    ...(fallback === undefined ? {} : { fallback }),
     // Keep the first turn's context and quote as well as the newest question.
     messages: messages.length > MAX_DIRECT_TURNS
       ? [messages[0]!, ...messages.slice(-(MAX_DIRECT_TURNS - 1))]
       : messages,
     locale: promptLocaleOf(record.locale),
+  }
+}
+
+/**
+ * Read the client's suggested alternative route. Absent = no suggestion; a
+ * malformed suggestion is a bad request (it must never be mistaken for a
+ * route). An empty provider/model is treated as "no suggestion" — the client
+ * simply had no live model to offer.
+ */
+function routeOf(raw: unknown): SidebarqaRoute | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new SidebarqaError('bad-request', 'invalid "fallback"')
+  }
+  const record = raw as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+  if (typeof record.provider !== 'string' || typeof record.model !== 'string') {
+    throw new SidebarqaError('bad-request', 'invalid "fallback"')
+  }
+  if (record.reasoningEffort !== undefined && (typeof record.reasoningEffort !== 'string' || record.reasoningEffort === '')) {
+    throw new SidebarqaError('bad-request', 'invalid "fallback.reasoningEffort"')
+  }
+  if (record.provider === '' || record.model === '') return undefined
+  return {
+    provider: record.provider,
+    model: record.model,
+    ...(record.reasoningEffort === undefined ? {} : { reasoningEffort: record.reasoningEffort }),
   }
 }
 
@@ -136,13 +173,21 @@ function failureOfFinish(chunk: { type: 'finish'; reason: { kind?: string } }): 
  * one `end` frame — whether the adapter finished, failed, was aborted through
  * `signal`, or threw. The adapter's own errors surface as a `finish` chunk
  * with an error reason; exceptions thrown by the stream loop are caught here.
+ *
+ * `fallback` rides on the `start` frame when the host answered with a route
+ * other than the requested one — the panel shows which model really answered.
  */
 export async function* directAnswerFrames(
   llm: SidebarqaLlmService,
   request: DirectAnswerRequest,
   signal: AbortSignal,
+  fallback?: SidebarqaAnswerFallback,
 ): AsyncGenerator<SidebarqaAnswerFrame> {
-  yield { type: 'start', model: `${request.provider}/${request.model}` }
+  yield {
+    type: 'start',
+    model: `${request.provider}/${request.model}`,
+    ...(fallback === undefined ? {} : { fallback }),
+  }
   let failure: string | undefined
   let finished = false
   try {
@@ -204,9 +249,10 @@ export async function streamDirectAnswer(
   request: DirectAnswerRequest,
   res: ServerResponse,
   signal: AbortSignal,
+  fallback?: SidebarqaAnswerFallback,
 ): Promise<void> {
   beginNdjson(res)
-  for await (const frame of directAnswerFrames(llm, request, signal)) {
+  for await (const frame of directAnswerFrames(llm, request, signal, fallback)) {
     if (!(await writeNdjsonLine(res, encodeAnswerFrame(frame)))) break
   }
   if (!res.writableEnded) res.end()

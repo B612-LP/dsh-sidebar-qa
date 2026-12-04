@@ -95,8 +95,11 @@ export async function loadConfig(ctx: Context): Promise<SidebarqaConfigView> {
       summarizeBudgetTokens: 160,
       recentWindowMessages: 2,
       backgroundWindowMessages: 12,
-      answerProvider: 'deepseek-official',
-      answerModel: 'deepseek-v4-flash',
+      answerModelSource: 'configured',
+      // The same rule as the plugin defaults: no hardcoded route id, and an
+      // empty answer route follows the main conversation's model.
+      answerProvider: '',
+      answerModel: '',
       answerReasoningEffort: 'off',
       titleBudgetTokens: 64,
     }

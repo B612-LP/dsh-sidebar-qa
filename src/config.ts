@@ -102,8 +102,12 @@ export const SIDEBARQA_DEFAULTS: SidebarqaConfig = {
   recentWindowMessages: 2,
   backgroundWindowMessages: 12,
   answerModelSource: 'configured',
-  answerProvider: 'deepseek-official',
-  answerModel: 'deepseek-v4-flash',
+  // No provider id is hardcoded: a default route id dies the moment the host
+  // disables that route (the API-key DeepSeek route is hidden by default in
+  // several deployments) and EVERY ask then fails. An empty answer route
+  // means "follow the main conversation's model" — see `answerSelection`.
+  answerProvider: '',
+  answerModel: '',
   answerReasoningEffort: 'off',
   titleBudgetTokens: 64,
 }

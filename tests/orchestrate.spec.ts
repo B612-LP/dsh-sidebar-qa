@@ -13,6 +13,8 @@ vi.mock('../src/client/session-wire.ts', async importOriginal => ({
 }))
 
 const parentModel = { provider: 'openai-codex', model: 'gpt-6.1-sol', reasoningEffort: 'high' }
+const hostDefault = { provider: 'host-default-route', model: 'host-default-model' }
+const configured = { provider: 'configured-route', model: 'configured-model', reasoningEffort: 'off' }
 const failure = (code = 'session/model-unavailable'): SidebarqaRemoteResult<never> => ({
   ok: false, error: { code, message: 'unavailable' },
 })
@@ -24,6 +26,9 @@ function mount() {
     fork: vi.fn().mockResolvedValue({ ok: true, value: { sessionId: 'forked' } }),
     rename: vi.fn().mockResolvedValue({ ok: true, value: { title: 'topic', seq: 1 } }),
     selectModel: vi.fn().mockResolvedValue(success),
+    modelCatalog: vi.fn().mockResolvedValue({
+      ok: true, value: { default: hostDefault, routableProviders: [hostDefault.provider], groups: [], failures: [] },
+    }),
     prompt: vi.fn().mockResolvedValue({ ok: true, value: { accepted: true } }),
   }
   const ctx = {
@@ -40,7 +45,10 @@ function mount() {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS })
+  vi.mocked(sidebarqaApi.config).mockResolvedValue({
+  ...SIDEBARQA_DEFAULTS,
+  answerProvider: configured.provider, answerModel: configured.model, answerReasoningEffort: configured.reasoningEffort,
+})
   vi.mocked(sidebarqaApi.context).mockResolvedValue({ degraded: false, text: 'context', sourceSeq: 1 })
   vi.mocked(currentModelOf).mockReturnValue(parentModel)
 })
@@ -145,12 +153,27 @@ describe('model-safe independent follow-up orchestration', () => {
     const { session, ask, addChild } = mount()
     const result = await ask(strategy)
     expect(result.modelFallback).toBe(false)
-    expect(session.selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: 'child', provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'off' })
+    expect(session.selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: 'child', ...configured })
     expect(session.prompt).toHaveBeenCalledOnce()
     expect(session.prompt.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'child', mode: 'queue' })
     expect(session.selectModel.mock.invocationCallOrder[0]).toBeLessThan(session.prompt.mock.invocationCallOrder[0]!)
     expect(addChild).toHaveBeenCalledWith('parent', 'child')
     expect(session.fork).not.toHaveBeenCalled()
+  })
+
+  it('follows the main conversation when no route is pinned', async () => {
+    vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS, answerProvider: '', answerModel: '' })
+    const { session, ask } = mount()
+    await ask('trim')
+    expect(session.selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: 'child', ...parentModel })
+  })
+
+  it('uses the host default when nothing is pinned and the main conversation has no model', async () => {
+    vi.mocked(sidebarqaApi.config).mockResolvedValue({ ...SIDEBARQA_DEFAULTS, answerProvider: '', answerModel: '' })
+    vi.mocked(currentModelOf).mockReturnValue(undefined)
+    const { session, ask } = mount()
+    await ask('trim')
+    expect(session.selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: 'child', ...hostDefault })
   })
 
   it('falls back only from the unavailable configured model, preserving the parent effort', async () => {
