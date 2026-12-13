@@ -218,7 +218,7 @@ export async function askFollowUp(
   const context = await contextPromise
 
   await tryRename(ctx, sideSessionId, followUpTitle(topicFromQuote(quote.text, prompts.fallbackTopic)))
-  const answerModel = await selectAnswerModel(ctx.remote.session, sideSessionId, config, currentModel, input.modelOverride)
+  const answerModel = await selectAnswerModel(ctx, sideSessionId, config, currentModel, input.modelOverride)
 
   const text = buildFirstMessage(context.text, quote, question, label, locale)
   await tryPrompt(ctx, sideSessionId, text)

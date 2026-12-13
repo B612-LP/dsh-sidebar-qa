@@ -244,7 +244,7 @@ export async function askDirect(
   // adapter on this host.
   const parentModel = currentModelOf(ctx, parentSessionId)
   let selection = answerSelection(config, parentModel, input.modelOverride)
-  if (selection === undefined) selection = await hostDefaultModel(ctx.remote?.session)
+  if (selection === undefined) selection = await hostDefaultModel(ctx)
   if (selection === undefined) throw new Error('no answer model configured')
   const payload = answerRequest(selection, locale, messages, fallbackRouteOf(parentModel, selection))
   if (threadId === null) id = store.createDirectThread(parentSessionId, title).id

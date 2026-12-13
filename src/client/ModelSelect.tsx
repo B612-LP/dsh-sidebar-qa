@@ -8,7 +8,7 @@
  * The directory is assembled from TWO sources, exactly like the host's own
  * ModelDirectory — the single `session.models` RPC that used to return both
  * halves no longer exists:
- * - `session.modelCatalog()` — the Host-generation advisory catalog (provider
+ * - `models.catalog()` — the Host-generation advisory catalog (provider
  *   groups, per-provider failures, routable routes, the deployment default).
  *   It carries no session address: one load serves every seat.
  * - the session's `modelSelection` projection — the durable current selection,
@@ -27,6 +27,7 @@ import type {
   SidebarqaSessionModels,
 } from '../context-types.ts'
 import { t } from './locales.ts'
+import { loadModelCatalog } from './model-default.ts'
 import { useLocaleRevision } from './use-locale.ts'
 import { useProjectionValue } from './use-projection.ts'
 import { iconOf } from './host-primitives.ts'
@@ -120,9 +121,7 @@ export interface ModelSelectProps {
 }
 
 /**
- * The compact model seat for the side panel. `ctx.remote.session` carries both
- * verbs (`modelCatalog` / `selectModel`) — the very namespace the host's own
- * model surfaces submit through, so no plugin-to-plugin import is involved.
+ * Read the host catalog independently of session-scoped model changes.
  */
 export function ModelSelect({
   ctx,
@@ -198,7 +197,7 @@ export function ModelSelect({
     setDir(prev => ({ ...prev, status: 'loading', error: null }))
     // The catalog is Host-generation state, not session state: no address, and
     // the current selection rides the projection instead of this response.
-    void ctx.remote.session.modelCatalog().then((result) => {
+    void loadModelCatalog(ctx).then((result) => {
       if (gen !== generation.current) return
       if (!result.ok) {
         // Bind the failure before the closure: narrowing on `result` (a const)

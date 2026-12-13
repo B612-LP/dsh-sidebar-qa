@@ -6,15 +6,22 @@
  * with a message about a route the user never chose. The host's default is not
  * an invention: it is the selection the host itself would run.
  */
-import type { SidebarqaModelSelection, SidebarqaSessionRemote } from '../context-types.ts'
+import type { Context, SidebarqaModelCatalog, SidebarqaModelSelection, SidebarqaRemoteResult } from '../context-types.ts'
+
+/** Probe the optional Cordis namespace on each retry. Keep this async so a
+ * missing method or synchronous transport error reaches the menu's catch. */
+export async function loadModelCatalog(ctx: Context): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>> {
+  const models = ctx.get('remote.models')
+  if (typeof models?.catalog === 'function') return models.catalog()
+  const session = ctx.remote.session
+  if (typeof session.modelCatalog === 'function') return session.modelCatalog()
+  throw new Error('Model catalog unavailable')
+}
 
 /** The host's default route, or undefined when the host cannot tell. */
-export async function hostDefaultModel(
-  remote: SidebarqaSessionRemote | undefined,
-): Promise<SidebarqaModelSelection | undefined> {
-  if (remote === undefined) return undefined
+export async function hostDefaultModel(ctx: Context): Promise<SidebarqaModelSelection | undefined> {
   try {
-    const result = await remote.modelCatalog()
+    const result = await loadModelCatalog(ctx)
     if (!result.ok) return undefined
     const value = result.value.default
     if (typeof value?.provider !== 'string' || value.provider === '') return undefined

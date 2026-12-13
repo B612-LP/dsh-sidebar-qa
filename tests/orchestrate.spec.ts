@@ -32,6 +32,7 @@ function mount() {
     prompt: vi.fn().mockResolvedValue({ ok: true, value: { accepted: true } }),
   }
   const ctx = {
+    get: () => undefined,
     remote: { session },
     sessions: { list: { getSnapshot: () => ({ byId: { parent: { cwd: '/workspace' } } }) } },
     workspaces: { list: { getSnapshot: () => ({ items: [] }) } },

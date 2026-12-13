@@ -72,7 +72,10 @@ describe('direct multi-turn orchestration', () => {
     const store = createSidebarqaStore()
     const hostDefault = { provider: 'host-default-route', model: 'host-default-model' }
     const withRemote = {
-      remote: { session: { modelCatalog: vi.fn().mockResolvedValue({ ok: true, value: { default: hostDefault, routableProviders: [], groups: [], failures: [] } }) } },
+      get: (key: string) => key === 'remote.models' ? {
+        catalog: async () => ({ ok: true, value: { default: hostDefault, routableProviders: [], groups: [], failures: [] } }),
+      } : undefined,
+      remote: { session: {} },
     } as unknown as Context
     vi.mocked(currentModelOf).mockReturnValue(undefined)
     await askDirect(withRemote, store, unpinned, input)

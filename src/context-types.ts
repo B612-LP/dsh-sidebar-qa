@@ -660,7 +660,7 @@ export interface SidebarqaModelCatalogFailure {
 
 /**
  * The advisory model directory the seat renders from. NOT a wire type any
- * more: the host splits it into the Host-generation `session.modelCatalog()`
+ * more: the host splits it into the Host-generation `models.catalog()`
  * (groups + failures + routable providers + default) and the per-session
  * `modelSelection` projection (`lastUsed` / `next`). `ModelSelect` recombines the two
  * into this shape so the pure menu helpers keep one directory face.
@@ -673,7 +673,7 @@ export interface SidebarqaSessionModels {
   failures: readonly SidebarqaModelCatalogFailure[]
 }
 
-/** The Host-generation model catalog (`session.modelCatalog`). */
+/** The Host-generation model catalog (`models.catalog`, formerly `session.modelCatalog`). */
 export interface SidebarqaModelCatalog {
   /** The selection an unconfigured session runs with. */
   default: SidebarqaModelSelection
@@ -717,8 +717,8 @@ export interface SidebarqaSessionRemote {
     Promise<SidebarqaRemoteResult<{ title: string; seq: number }>>
   selectModel(request: { sessionId: string; provider: string; model: string; reasoningEffort?: string }):
     Promise<SidebarqaRemoteResult<{ selected: SidebarqaModelSelection }>>
-  /** The Host-generation advisory catalog (no session address: it is global). */
-  modelCatalog(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>>
+  /** Legacy catalog on hosts without the separate models namespace. */
+  modelCatalog?(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>>
   prompt(
     request: {
       /** Client-minted identity persisted on the exact accepted user message. */
@@ -1203,6 +1203,8 @@ declare module 'cordis' {
      * "Cannot read properties of undefined (reading 'sessions')".
      */
     remote: SidebarqaRemoteService
+    /** Optional on older hosts; use ctx.get so its absence never blocks boot. */
+    'remote.models': { catalog(): Promise<SidebarqaRemoteResult<SidebarqaModelCatalog>> }
     workspaces: SidebarqaWorkspacesService
     /**
      * The DSH client locale service (`@deepseek-ai/dsh-client-locale`): the

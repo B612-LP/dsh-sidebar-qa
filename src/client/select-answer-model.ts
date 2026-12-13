@@ -1,4 +1,4 @@
-import type { SidebarqaModelSelection, SidebarqaSessionRemote } from '../context-types.ts'
+import type { Context, SidebarqaModelSelection } from '../context-types.ts'
 import type { SidebarqaConfigView } from './api.ts'
 import { remoteErrorText, unwrapRemote } from './session-wire.ts'
 import { answerSelection } from './answer-selection.ts'
@@ -15,7 +15,7 @@ export interface AnswerModelSelection {
  * The host's selectModel also updates its default for future sessions.
  */
 export async function selectAnswerModel(
-  remote: SidebarqaSessionRemote,
+  ctx: Context,
   sessionId: string,
   config: SidebarqaConfigView,
   parent: SidebarqaModelSelection | undefined,
@@ -26,8 +26,9 @@ export async function selectAnswerModel(
   // use the host's default — the route this host runs an unconfigured
   // session with. A provider id guessed here would fail the same way a
   // hardcoded default does.
-  const selection = pinned ?? await hostDefaultModel(remote)
+  const selection = pinned ?? await hostDefaultModel(ctx)
   if (selection === undefined) throw new Error('no answer model configured')
+  const remote = ctx.remote.session
   const result = await remote.selectModel({ sessionId, ...selection })
   if (result.ok) return { selection: result.value.selected, fallback: false }
   if (override === undefined && config.answerModelSource !== 'parent' && result.error.code === 'session/model-unavailable' && parent !== undefined) {
