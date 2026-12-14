@@ -1,7 +1,7 @@
 {
   "name": "dsh-sidebar-qa",
-  "version": "1.2.3-b612.13",
-  "description": "DSH sidebar questions: lightweight direct answers by default, with optional follow-up sessions and tools.",
+  "version": "1.2.3-b612.14",
+  "description": "Direct answers and native tool-enabled side conversations anchored to a reply.",
   "type": "module",
   "license": "MIT",
   "repository": {

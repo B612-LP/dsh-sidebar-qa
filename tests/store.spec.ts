@@ -1,5 +1,32 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSidebarqaStore } from '../src/client/store.ts'
+
+describe('persisted direct retry validation', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const retry = { provider: 'p', model: 'm', locale: 'en', strategy: 'trim', degraded: false }
+  const user = { role: 'user', text: 'question' }
+  const failed = { role: 'assistant', text: 'partial', failure: 'offline' }
+
+  it.each([
+    ['missing provider', { ...retry, provider: '' }, [user, failed]],
+    ['invalid effort', { ...retry, reasoningEffort: 0 }, [user, failed]],
+    ['invalid locale', { ...retry, locale: 'other' }, [user, failed]],
+    ['invalid strategy', { ...retry, strategy: 'inherit' }, [user, failed]],
+    ['missing question', retry, [failed]],
+    ['successful answer', retry, [user, { role: 'assistant', text: 'done' }]],
+    ['newer question', retry, [user, failed, user]],
+    ['filtered invalid turn', retry, [user, failed, null]],
+  ])('ignores retry metadata for %s without deleting the thread', (_case, route, messages) => {
+    const saved = { id: 'old', parentSessionId: 'main', retry: route, messages }
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'dsh-sidebar-qa:direct' ? JSON.stringify({ old: saved }) : null,
+    })
+    const thread = createSidebarqaStore().directThreadOf('old')
+    expect(thread?.messages).toEqual(messages.filter(Boolean))
+    expect(thread?.retry).toBeUndefined()
+  })
+})
 
 describe('createSidebarqaStore', () => {
   it('tracks parent→child mapping and its reverse index', () => {

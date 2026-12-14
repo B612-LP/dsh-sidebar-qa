@@ -16,6 +16,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { Context, SidebarqaSessionListSnapshot, SidebarqaTabComponentProps } from '../context-types.ts'
 import type { SidebarqaDirectThread, SidebarqaStore } from './store.ts'
 import { isDirectThreadId } from './direct-thread-id.ts'
+import type { Branches } from './branches.ts'
+import { openNative } from './open-native.ts'
 import { resolveCurrentSessionId } from './current-session.ts'
 import { filterHistoryToWorkspace, rootsOf, sessionStatus, subtreeLatestUpdatedAt, workspaceOwningSession } from './history-scope.ts'
 import { timeLabel } from './history-time.ts'
@@ -37,12 +39,13 @@ const FoldArrow = iconOf('IconTriangleRightFill', 14)
 
 interface HistoryPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   store: SidebarqaStore
+  branches: Branches
 }
 
 /** How often the relative-time labels refresh while the tab is visible. */
 const NOW_TICK_MS = 60_000
 
-export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: HistoryPanelProps) {
+export function HistoryPanel({ ctx, store, branches, scope, visible, sidebar, tab }: HistoryPanelProps) {
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole tree (keep it free of React.memo). The
   // returned revision is unused here — subscribing IS the point.
@@ -89,11 +92,16 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
   // active session, or it is still ungrouped), fall back to the unfiltered
   // tree so records are never hidden by an undeterminable scope.
   const currentSessionId = scope.sessionId !== '' ? scope.sessionId : resolveCurrentSessionId(sessionList)
+  const [openError, setOpenError] = useState('')
+  const listing = useSyncExternalStore(branches.subscribe, () => branches.snapshot(currentSessionId ?? ''))
+  useEffect(() => {
+    if (visible && currentSessionId) void branches.refresh(currentSessionId).catch(() => {})
+  }, [branches, visible, currentSessionId])
   const currentWorkspace = currentSessionId === undefined
     ? undefined
     : workspaceOwningSession(workspaceList.items, currentSessionId)
   const parentToChildren = currentWorkspace === undefined
-    ? snapshot.parentToChildren
+    ? { ...snapshot.parentToChildren }
     : filterHistoryToWorkspace(snapshot.parentToChildren, new Set(currentWorkspace.sessionIds))
 
   // Archive set (registry-global): an archived session is hidden from every
@@ -101,6 +109,20 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
   // it must be classified explicitly instead of relying on the workspace filter.
   const archivedIds = new Set(workspaceList.archivedSessionIds)
 
+  // A converted direct thread gets one history row, routed to the native tab.
+  if (currentSessionId && listing.branches.length) {
+    const active = listing.branches.filter(b => !archivedIds.has(b.sessionId))
+    const converted = new Set(active.map(b => b.branchId))
+    const old = parentToChildren[currentSessionId] ?? []
+    parentToChildren[currentSessionId] = [...old.filter(id => !converted.has(id)), ...active.map(b => b.sessionId)]
+  }
+  const openSide = (id: string) => {
+    if (!currentSessionId) return
+    setOpenError('')
+    void openNative(ctx, { parentSessionId: currentSessionId, sessionId: id, fresh: false }).catch(err => {
+      setOpenError(t('askSideError', { detail: err instanceof Error ? err.message : String(err) }))
+    })
+  }
   const roots = rootsOf(parentToChildren)
 
   if (roots.length === 0) {
@@ -118,6 +140,7 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
       {currentWorkspace !== undefined && (
         <div className={css.workspaceLabel}>{t('histWorkspace', { name: currentWorkspace.title || currentWorkspace.workspaceId })}</div>
       )}
+      {openError && <div className={css.empty} role="alert">{openError}</div>}
       {roots.map((rootId) => (
         <TreeNode
           key={rootId}
@@ -130,6 +153,7 @@ export function HistoryPanel({ ctx, store, scope, visible, sidebar, tab }: Histo
           parentToChildren={parentToChildren}
           archivedIds={archivedIds}
           openHistory={openHistory}
+          openSide={openSide}
           directThreads={snapshot.directThreads}
           openDirectThread={(parentId, threadId) => { sidebar?.openDirectThread({ sessionId: parentId }, threadId) }}
         />
@@ -154,6 +178,7 @@ function TreeNode(props: {
    * the occurrence the panel holds.
    */
   openHistory: (sessionId: string) => void
+  openSide: (sessionId: string) => void
   directThreads: Readonly<Record<string, SidebarqaDirectThread>>
   openDirectThread: (parentId: string, threadId: string) => void
 }) {
@@ -198,8 +223,10 @@ function TreeNode(props: {
             // here — a member that does not exist — which threw a TypeError and
             // killed the jump before the tab could ever open.
             if (isDirectThreadId(id) && thread !== undefined) openDirectThread(thread.parentSessionId, id)
+            else if (sessionList.byId[id]?.origin === 'side') props.openSide(id)
             else openHistory(id)
-          }}        >
+          }}
+        >
           {isRoot && <span className={css.dot} />}
           <span className={isRoot ? css.mainLabel : css.sideLabel}>
             {thread?.title || titleOf(ctx, id)}
@@ -248,6 +275,7 @@ function TreeNode(props: {
               parentToChildren={parentToChildren}
               archivedIds={archivedIds}
               openHistory={openHistory}
+              openSide={props.openSide}
               directThreads={directThreads}
               openDirectThread={openDirectThread}
             />

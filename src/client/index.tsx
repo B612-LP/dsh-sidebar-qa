@@ -23,6 +23,8 @@
  */
 import { createRoot, type Root } from 'react-dom/client'
 import type { Context } from '../context-types.ts'
+import { createBranches, type Branches } from './branches.ts'
+import { installReplyAction } from './ReplyAction.tsx'
 import { AskPanel } from './AskPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { SelectionPopover } from './SelectionPopover.tsx'
@@ -77,7 +79,7 @@ export const inject = ['sessions', 'remote', 'remote.session', 'workspaces']
  * @param store - the plugin's own store, merged into every panel's props.
  * @returns the tab descriptors.
  */
-function sidebarTabSpecs(store: SidebarqaStore): readonly SidebarTab[] {
+function sidebarTabSpecs(store: SidebarqaStore, branches: Branches): readonly SidebarTab[] {
   return [
     {
       role: 'ask',
@@ -87,7 +89,7 @@ function sidebarTabSpecs(store: SidebarqaStore): readonly SidebarTab[] {
       icon: iconOf('IconQuestionOutline', 14),
       title: () => t('askTabTitle'),
       description: () => t('askGuideDesc'),
-      component: props => <AskPanel {...props} store={store} />,
+      component: props => <AskPanel {...props} store={store} branches={branches} />,
     },
     {
       role: 'history',
@@ -97,7 +99,7 @@ function sidebarTabSpecs(store: SidebarqaStore): readonly SidebarTab[] {
       icon: iconOf('IconQueueOutline', 14),
       title: () => t('histTabTitle'),
       description: () => t('histGuideDesc'),
-      component: props => <HistoryPanel {...props} store={store} />,
+      component: props => <HistoryPanel {...props} store={store} branches={branches} />,
     },
   ]
 }
@@ -118,6 +120,8 @@ export function apply(ctx: Context): void {
   // One store and one selection controller per activation (no module-level
   // singletons — the official createXXX factory rule).
   const store = createSidebarqaStore()
+  const branches = createBranches(ctx)
+  installReplyAction(ctx, branches)
   // The controller reads the CURRENT session id at capture time through the same
   // rule the rest of the plugin uses (see `current-session.ts`: the session the
   // main pane retains — NOT a `current` field, which does not exist).
@@ -160,7 +164,7 @@ export function apply(ctx: Context): void {
   // Registered on DSH's own right column as soon as it exists: the services may
   // be published after this plugin's `apply`, so the opener is a forwarding
   // surface rather than a service handle. Nothing about this is synchronous.
-  const sidebar = installSidebarTabs(ctx, { tabs: sidebarTabSpecs(store) })
+  const sidebar = installSidebarTabs(ctx, { tabs: sidebarTabSpecs(store, branches) })
 
   // ── Settings page ─────────────────────────────────────────────────────────
   // The config panel lives in DSH's own settings as a section. Independent of the

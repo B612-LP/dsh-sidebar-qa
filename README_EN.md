@@ -1,37 +1,15 @@
 # dsh-sidebar-qa
 
-> **B612-LP maintenance fork · 1.2.3-b612.4**, based on [ChenRuoT's upstream](https://github.com/ChenRuoT/dsh-sidebar-qa). Failed model selection can no longer silently submit with a different global default. An unavailable configured model falls back explicitly to the parent; failed deliberate picks stop submission. The current Host selection API also saves the default for future sessions, a known side effect. Prefer hot recomposition and client reload on current DSH; historical restart notes below are not a blanket requirement. Activated without restarting on DSH 0.2.2-rc.3; the user confirmed the selection button and a real answer. A persisted market disable record had prevented activation. See the [verification record](./docs/FORK_VERIFICATION.md) for evidence and remaining boundaries; this does not establish every UI detail or compatibility with every release.
+> **B612-LP fork · 1.2.3-b612.14**, based on [ChenRuoT’s upstream](https://github.com/ChenRuoT/dsh-sidebar-qa). [中文](./README.md)
 
-<!-- Hero -->
-<div align="center">
-  <b style="font-size: 1.15em;">Select. Ask. Answer in the sidebar.</b><br /><br />
-  <code>select-to-ask</code> <code>context summary</code> <code>nested follow-ups</code> <code>history tree</code> <code>zero interruption</code> <code>zh / en</code><br /><br />
-  A <b>DeepSeek Harness (DSH) Web plugin</b>: <b>select any text in a conversation → click “Ask” → answer in the right-side panel</b> —<br />
-  it creates a <b>dedicated DSH session in the same workspace</b> without interrupting the main conversation. The codex-style side ask / Claude Code `/btw` experience.
-</div>
+## Direct and side Agents
 
-<div align="center">
-  🌏 <a href="./README.md">中文</a> · <a href="./README_EN.md"><b>English</b></a>
-</div>
+- **Select → Ask** defaults to a direct model call with no tools or DSH session. Threads stay in this browser. Retry uses the original provider, model and reasoning effort, without falling back to the main model.
+- **Upgrade to a side Agent** carries over background and recent exchanges and copies the draft without sending it. The original thread stays readable. Continue in the native tab or start a new direct question; there is no switch back.
+- **Question mark below a reply** anchors the last five exchanges at that exact reply. The combined budget is 24,000 UTF-8 bytes; reasoning and tool logs are excluded. Click again to resume the latest branch, or use `+` for another. History also lists branches for the active parent.
+- The native side Agent copies the main model and effort once. DSH controls tools and permissions. New branches do not clutter the main list; old ordinary sessions are not migrated or deleted.
 
-<div align="center">
-  <img alt="dsh-sidebar-qa demo" src="https://github.com/ChenRuoT/dsh-sidebar-qa/releases/download/v0.1.0/demo.gif" width="100%" />
-</div>
-
-## ✨ Features
-
-- **📝 Select-and-ask**: select any text in a conversation → floating “Ask” button → an embedded Q&A in the right panel, without ever leaving the main window; **the panel auto-expands even when collapsed**, so “Ask” always gives visible feedback
-- **💬 Add to chat**: the other button on the same popover appends the selection to the **current session's main composer** as a `>` blockquote and focuses it (caret on the line below), **without creating a session or opening the sidebar** — for when you just want to keep talking in place ([issue #11](https://github.com/ChenRuoT/dsh-sidebar-qa/issues/11))
-- **🧠 Smart summary**: compresses earlier context and includes it with recent context and the quote. With no summary channel selected, it inherits the parent's complete model and reasoning effort; select an explicit summary channel/model/effort for fast no-thinking compression. Failed summaries show an incomplete-context notice and are not cached as success.
-- **🔀 Three context strategies**: switch per ask between **inherit full history** (fork + prefix-cache hit), **compressed** and **trim** — from the in-panel selector or the configured default
-- **🔗 Dedicated sessions**: each follow-up is a real DSH session in the same workspace (`❓<topic>`), continuable and archivable, with zero interruption to the main conversation
-- **🪆 Nested follow-ups**: select text inside a follow-up conversation and ask again — follow-ups nest arbitrarily deep
-- **🗂️ Follow-up records**: grouped under their root (main) session as a layered tree; scoped to the current workspace; nodes are collapsible and show last-activity time; the records tab stays open after jumping; archived/deleted follow-ups are **greyed out with a status badge** and can be removed from the records in one click (the whole subtree's mapping is pruned; the DSH session itself is untouched)
-- **🏷️ Two-phase naming**: a placeholder title from the first quoted line → after the first answer, a topic distilled from “question + answer” overwrites it
-- **⚙️ Configurable**: summary/answer model channels, reasoning effort, context windows and budgets — the entry point is **DSH Settings → the “Follow-up” page in the left nav** (the panel registers as a `settings.section`); the same configuration can also be written straight into the plugin's own profile row (`config:` of the `id: sidebar-qa` row in `cordis.patch.yml`)
-- **🌏 Bilingual (zh / en)**: UI copy and model-facing prompts follow the DSH language setting and switch live (no reload, **including the chip of an already-open tab**); **the answer language follows the content you ask about**, not the interface language
-
-> 🔌 **Registers into DSH's OWN right sidebar only**: DSH **0.1.5-alpha.1 and newer** ships that sidebar (`@deepseek-ai/dsh-client-ui-sidebar-right`), and this plugin registers into it directly (the `ctx.sidebarRightTabs` / `ctx.sidebarRight` services plus the `sidebar.right.pane.tab` and `sidebar.right.pane.tab.title` seats) — **with no extra dependency**. `dsh-better-sidebar` support was removed entirely in 1.0.0. On an older DSH the plugin **still activates**: the selection popover and “Add to chat” keep working, only the sidebar tabs are not registered (and one `console.warn` is logged).
+Native side Agents target DSH 0.3.0-rc.1 with the official `@deepseek-ai/dsh-client-ui-sidechat` enabled. The upstream notes below predate this workflow, including full forks, nested sessions, fallback behavior and restart requirements.
 
 ## 📦 Changelog
 

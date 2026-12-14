@@ -15,11 +15,8 @@
  * says so (`strategy`) — the panel surfaces it instead of hiding the loss.
  *
  * The selected model is attempted once; failures are retained for the panel.
- * When the host has no adapter for the requested route it answers with the
- * main conversation's model instead — the request carries that route as a
- * SUGGESTION, the host decides, and the substitution is reported back
- * (`modelFallback` / `acceptedSelection`) so the panel can say which model
- * really answered.
+ * A manual retry reuses the failed turn's route and transcript. It does not
+ * select a model again, rebuild parent context, or append another question.
  */
 import type { Context, SidebarqaModelSelection } from '../context-types.ts'
 import type { SidebarqaHistoryStrategy } from '../config.ts'
@@ -31,7 +28,7 @@ import { buildDirectFirstMessage, followUpTitle, topicFromQuote } from './inject
 import { docQuoteLabel } from './doc-source.ts'
 import { promptsOf } from '../prompt-locale.ts'
 import { promptLocale } from './locales.ts'
-import type { PendingQuote, SidebarqaStore } from './store.ts'
+import type { DirectRetry, PendingQuote, SidebarqaDirectThread, SidebarqaStore } from './store.ts'
 
 /** One direct ask. */
 export interface DirectAskInput {
@@ -43,11 +40,13 @@ export interface DirectAskInput {
   question: string
   /** Model picked in the panel for this ask. */
   modelOverride?: SidebarqaModelSelection
+  /** Replay this thread's last failed turn, ignoring quote, question and modelOverride. */
+  retry?: boolean
 }
 
 /**
  * Progress events for the panel, in order:
- * `thread` → `user` → `attempt` → (`delta` | `reasoning-delta`)*.
+ * `thread` → `user` (except retries) → `attempt` → (`delta` | `reasoning-delta`)*.
  */
 export type DirectAskEvent =
   | { type: 'thread'; threadId: string; title: string }
@@ -60,13 +59,13 @@ export type DirectAskEvent =
 export interface DirectAskResult {
   threadId: string
   parentSessionId: string
-  /** The strategy the first turn's context was built with (a continuing thread reports 'compressed'). */
+  /** The effective context strategy for this ask, preserved across retries. */
   strategy: SidebarqaHistoryStrategy
   /** The parent context was incomplete (summary failed / route unavailable). */
   degraded: boolean
-  /** The configured answer model was replaced by the parent's. */
+  /** @deprecated Direct answers no longer substitute routes. */
   modelFallback?: boolean
-  /** The selection the answer actually ran on (for the fallback note). */
+  /** @deprecated Direct answers no longer substitute routes. */
   acceptedSelection?: SidebarqaModelSelection
   /** Why the answer did not complete (it is still stored, partial text included). */
   failure?: string
@@ -108,11 +107,11 @@ function requestBytes(request: AnswerRequest): number {
  * The first question and the newest turn are mandatory; older turns may be
  * omitted from the wire without changing the stored transcript.
  */
-function boundedWindow(
+function answerRequest(
   route: SidebarqaModelSelection,
   locale: string,
   messages: AnswerRequest['messages'],
-): AnswerRequest['messages'] {
+): AnswerRequest {
   const first = messages[0]
   const last = messages.at(-1)
   if (first === undefined || last === undefined) throw new Error('direct answer has no question')
@@ -120,34 +119,17 @@ function boundedWindow(
   const request = (window: AnswerRequest['messages']): AnswerRequest => ({
     provider: route.provider, model: route.model, reasoningEffort: route.reasoningEffort, messages: window, locale,
   })
-  const size = (value: AnswerRequest) => requestBytes(value)
   const mandatory = messages.length === 1 ? [first] : [first, last]
-  if (size(request(mandatory)) > MAX_REQUEST_BYTES) throw new Error('direct answer request exceeds size limit')
+  if (requestBytes(request(mandatory)) > MAX_REQUEST_BYTES) throw new Error('direct answer request exceeds size limit')
   let window = messages.length === 1 ? mandatory : [first, ...middle, last]
-  while (window.length > MAX_MESSAGES || size(request(window)) > MAX_REQUEST_BYTES) {
+  while (window.length > MAX_MESSAGES || requestBytes(request(window)) > MAX_REQUEST_BYTES) {
     // Remove the oldest intermediate user turn and its assistant response(s).
     // A leading assistant is the first question's response and may be dropped alone.
     let end = 2
     while (end < window.length - 1 && window[end]?.role === 'assistant') end++
     window = [first, ...window.slice(end)]
   }
-  return window
-}
-
-/** Build the wire request for one route. */
-function answerRequest(
-  selection: SidebarqaModelSelection,
-  locale: string,
-  messages: AnswerRequest['messages'],
-  fallback?: AnswerRequest['fallback'],
-): AnswerRequest {
-  const request: AnswerRequest = {
-    provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort,
-    messages: boundedWindow(selection, locale, messages), locale,
-    ...(fallback === undefined ? {} : { fallback }),
-  }
-  if (requestBytes(request) > MAX_REQUEST_BYTES) throw new Error('direct answer request exceeds size limit')
-  return request
+  return request(window)
 }
 
 /** One turn is too long for the wire — rejected before anything else happens. */
@@ -157,33 +139,13 @@ function assertTurnSizes(messages: AnswerRequest['messages']): void {
   }
 }
 
-/** The route the config pins, when it pins one. */
-function pinnedRouteOf(config: SidebarqaConfigView): SidebarqaModelSelection | undefined {
-  if (config.answerProvider === '' || config.answerModel === '') return undefined
-  return { provider: config.answerProvider, model: config.answerModel, reasoningEffort: config.answerReasoningEffort }
+/** The store only retains retry metadata for a verified failed tail pair. */
+export function canRetryDirect(thread: SidebarqaDirectThread | null | undefined): boolean {
+  return thread?.retry !== undefined
 }
 
-/**
- * The alternative route to suggest to the host: the main conversation's model.
- *
- * It travels WITH the request (the host decides whether it may answer) and
- * only when it differs from the requested route — a suggestion equal to the
- * request is noise. The user's explicit pick is never replaced by it: the
- * host only takes the suggestion when the requested route has no adapter.
- */
-function fallbackRouteOf(
-  parent: SidebarqaModelSelection | undefined,
-  selection: SidebarqaModelSelection,
-): AnswerRequest['fallback'] {
-  if (parent === undefined) return undefined
-  if (parent.provider === '' || parent.model === '') return undefined
-  if (parent.provider === selection.provider && parent.model === selection.model) return undefined
-  return {
-    provider: parent.provider,
-    model: parent.model,
-    ...(parent.reasoningEffort === undefined ? {} : { reasoningEffort: parent.reasoningEffort }),
-  }
-}
+// A double click or a second panel must not dispatch the same retry twice.
+const activeRetries = new WeakSet<DirectRetry>()
 
 /**
  * Run one direct ask and store the whole turn. Resolves once the answer has
@@ -199,68 +161,62 @@ export async function askDirect(
   signal?: AbortSignal,
 ): Promise<DirectAskResult> {
   const { parentSessionId, threadId, quote, question } = input
-  const locale = promptLocale()
-  const prompts = promptsOf(locale)
-  const label = quote === null
-    ? ''
-    : quote.doc !== undefined
-      ? docQuoteLabel(quote.doc)
-      : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
+  const thread = threadId === null ? undefined : store.directThreadOf(threadId)
+  if (threadId !== null && thread === undefined) throw new Error(`unknown direct thread ${threadId}`)
+  const retry = input.retry ? thread?.retry : undefined
+  if (input.retry && (!retry || thread?.parentSessionId !== parentSessionId)) {
+    throw new Error('no retryable failed direct answer')
+  }
+  if (retry && activeRetries.has(retry)) throw new Error('direct answer retry already in progress')
 
-  // ── thread + user turn ───────────────────────────────────────────────────
-  let id: string
-  let userText: string
-  let strategy: SidebarqaHistoryStrategy
-  let degraded = false
-  let title = ''
-  let previous: AnswerRequest['messages'] = []
-  if (threadId === null) {
-    strategy = directContextStrategy(config.historyStrategy)
+  const locale = retry?.locale ?? promptLocale()
+  const strategy = retry?.strategy ?? directContextStrategy(config.historyStrategy)
+  let degraded = retry?.degraded ?? false
+  let title = thread?.title ?? ''
+  let userText = question
+  if (!thread) {
+    const prompts = promptsOf(locale)
+    const label = quote === null
+      ? ''
+      : quote.doc !== undefined
+        ? docQuoteLabel(quote.doc)
+        : quote.role === 'user' ? prompts.quoteLabelUser : prompts.quoteLabelAgent
     const context = await parentContext(parentSessionId, strategy, signal)
     degraded = context.degraded
     userText = buildDirectFirstMessage(context.text, quote, question, label, locale)
     title = followUpTitle(topicFromQuote(quote?.text || question, prompts.fallbackTopic))
-    id = ''
-  } else {
-    const thread = store.directThreadOf(threadId)
-    if (thread === undefined) throw new Error(`unknown direct thread ${threadId}`)
-    strategy = directContextStrategy(config.historyStrategy)
-    userText = question
-    id = thread.id
-    previous = thread.messages.filter(message => message.role !== 'assistant' || message.failure === undefined)
-      .map(({ role, text }) => ({ role, text }))
   }
-  const messages: AnswerRequest['messages'] = [...previous, { role: 'user', text: userText }]
-  // The turn is measured BEFORE any route is read: an oversized ask must not
-  // touch the store, and it must not depend on a model that may not exist.
+  // On retry this already ends with the saved question, including the original
+  // quote and background on the first turn. Never replay partial failures.
+  const messages = (thread?.messages ?? [])
+    .filter(message => message.role !== 'assistant' || message.failure === undefined)
+    .map(({ role, text }) => ({ role, text }))
+  if (!retry) messages.push({ role: 'user', text: userText })
   assertTurnSizes(messages)
-  const pinned = pinnedRouteOf(config)
-  if (pinned !== undefined) boundedWindow(pinned, locale, messages)
 
-  // The route to answer with: the panel pick, the pinned route, the main
-  // conversation's model — and, when nothing is pinned and the main
-  // conversation has no model of its own, the host's own default. The parent's
-  // model is also the route the host may use when the requested one has no
-  // adapter on this host.
-  const parentModel = currentModelOf(ctx, parentSessionId)
-  let selection = answerSelection(config, parentModel, input.modelOverride)
-  if (selection === undefined) selection = await hostDefaultModel(ctx)
-  if (selection === undefined) throw new Error('no answer model configured')
-  const payload = answerRequest(selection, locale, messages, fallbackRouteOf(parentModel, selection))
-  if (threadId === null) id = store.createDirectThread(parentSessionId, title).id
-  onEvent?.({ type: 'thread', threadId: id, title: store.directThreadOf(id)?.title ?? '' })
-  store.appendDirectMessages(id, [{ role: 'user', text: userText }])
-  onEvent?.({ type: 'user', threadId: id, text: userText })
+  // Parent/default selection is only for an unpinned new ask or explicit
+  // inheritance. An unavailable selected model is not an unpinned model.
+  let selection: SidebarqaModelSelection | undefined = retry ?? input.modelOverride
+  if (!selection) {
+    const needsParent = config.answerModelSource === 'parent' || config.answerProvider === '' || config.answerModel === ''
+    selection = answerSelection(config, needsParent ? currentModelOf(ctx, parentSessionId) : undefined, undefined)
+      ?? await hostDefaultModel(ctx)
+  }
+  if (!selection) throw new Error('no answer model configured')
+  const payload = answerRequest(selection, locale, messages)
+  const id = thread?.id ?? store.createDirectThread(parentSessionId, title).id
+  onEvent?.({ type: 'thread', threadId: id, title })
+  if (!retry) {
+    store.appendDirectMessages(id, [{ role: 'user', text: userText }])
+    onEvent?.({ type: 'user', threadId: id, text: userText })
+  }
 
   // ── stream (only the selected model) ────────────────────────────────────
   let text = ''
   let reasoning = ''
   let failure: string | undefined
-  // The host reports a substitution on the `start` frame: the requested route
-  // had no adapter on this host and the alternative answered instead.
-  let modelFallback = false
-  let acceptedSelection: SidebarqaModelSelection | undefined
   onEvent?.({ type: 'attempt', threadId: id, attempt: 1, model: `${selection.provider}/${selection.model}` })
+  if (retry) activeRetries.add(retry)
   try {
     await sidebarqaApi.answer(
       payload,
@@ -271,13 +227,6 @@ export async function askDirect(
         } else if (frame.type === 'reasoning-delta') {
           reasoning += frame.text
           onEvent?.({ type: 'reasoning-delta', threadId: id, text: frame.text })
-        } else if (frame.type === 'start' && frame.fallback !== undefined) {
-          modelFallback = true
-          acceptedSelection = {
-            provider: frame.fallback.provider,
-            model: frame.fallback.model,
-            ...(frame.fallback.reasoningEffort === undefined ? {} : { reasoningEffort: frame.fallback.reasoningEffort }),
-          }
         } else if (frame.type === 'end' && frame.failure !== undefined) {
           failure = frame.failure
         }
@@ -293,17 +242,26 @@ export async function askDirect(
           : error.code === 'network' ? 'Answer request failed due to a network error.'
             : 'Answer response failed a protocol check.'
     } else {
-      failure = error instanceof Error ? error.message : String(error)
+      failure = (error instanceof Error ? error.message : String(error)) || 'error'
     }
+  } finally {
+    if (retry) activeRetries.delete(retry)
   }
   if (failure === undefined && text.trim() === '') failure = 'answer stream completed without answer text'
-  store.appendDirectMessages(id, [{ role: 'assistant', text, ...(reasoning === '' ? {} : { reasoning }), ...(failure === undefined ? {} : { failure }) }])
+  const { provider, model, reasoningEffort } = payload
+  store.appendDirectMessages(id, [{
+    role: 'assistant', text,
+    ...(reasoning === '' ? {} : { reasoning }),
+    ...(failure === undefined ? {} : { failure }),
+  }], {
+    replaceFailure: retry,
+    retry: failure === undefined ? undefined : { provider, model, reasoningEffort, locale, strategy, degraded },
+  })
   return {
     threadId: id,
     parentSessionId,
     strategy,
     degraded,
-    ...(modelFallback ? { modelFallback: true, acceptedSelection } : {}),
     ...(failure === undefined ? {} : { failure }),
   }
 }

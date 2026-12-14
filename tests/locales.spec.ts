@@ -100,13 +100,11 @@ describe('interpolation', () => {
     expect(t('histWorkspace', { name: 'my-workspace' })).toBe('Workspace: my-workspace')
   })
 
-  it.each(['zh', 'en'])('shows the accepted route and provider-default effort without claiming a retained child projection (%s)', locale => {
+  it.each(['zh', 'en'])('explains failed Agent handoff and keeps the retry action localized (%s)', locale => {
     attachLocale(new FakeLocale(locale))
-    const copy = t('askModelFallback', { model: 'route/accepted-model', effort: t('modelProviderDefault') })
-    expect(copy).toContain('route/accepted-model')
-    expect(copy).toContain(t('modelProviderDefault'))
-    expect(copy).not.toMatch(/\{(?:model|effort)\}/)
-    expect(copy).not.toMatch(/下方|shown below/)
+    expect(t('askSideError', { detail: 'draft conflict' })).toContain('draft conflict')
+    expect(t('askUpgrade')).toContain('Agent')
+    expect(t('commonRetry')).toMatch(/重试|retry/i)
   })
 
   it('leaves the text untouched when no params are given', () => {

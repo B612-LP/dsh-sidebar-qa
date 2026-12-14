@@ -134,20 +134,34 @@ export interface AnswerRequest {
   provider: string
   model: string
   reasoningEffort?: string
-  /**
-   * The alternative route to use when the host has no adapter for `provider`
-   * (the main conversation's model). The HOST decides: it only takes this
-   * route when it is registered too, and it reports the substitution in the
-   * stream's `start` frame.
-   */
-  fallback?: { provider: string; model: string; reasoningEffort?: string }
   /** The whole thread so far; the last turn is the question. */
   messages: readonly { role: 'user' | 'assistant'; text: string }[]
   locale?: string
 }
 
+export interface SideBranch {
+  branchId: string
+  sessionId: string
+  messageId?: string
+  label?: string
+  createdAt: number
+}
+
+export interface SideRequest {
+  parentSessionId: string
+  branchId: string
+  modelSelection?: { provider: string; model: string; reasoningEffort?: string }
+  messageId?: string
+  label?: string
+  direct?: { role: 'user' | 'assistant'; text: string }[]
+  quote?: string
+  locale: 'zh' | 'en'
+}
+
 /** The sidebarqa API surface (session scope-free; the route fences itself). */
 export const sidebarqaApi = {
+  side: (input: SideRequest) => call<{ sessionId: string; created: boolean }>('side', { ...input }),
+  sideList: (parentSessionId: string) => call<{ branches: SideBranch[]; archivedDirectIds: string[] }>('sideList', { parentSessionId }),
   context: (payload: Record<string, unknown>, signal?: AbortSignal) =>
     call<ContextResult>('context', payload, signal),
   title: (payload: Record<string, unknown>, signal?: AbortSignal) =>

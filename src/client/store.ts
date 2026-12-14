@@ -12,7 +12,8 @@
  */
 import { DIRECT_THREAD_ID_PREFIX, isDirectThreadId } from './direct-thread-id.ts'
 import { removeSubtree, subtreeIds } from './history-scope.ts'
-import type { SidebarqaDocSource } from '../context-types.ts'
+import type { SidebarqaDocSource, SidebarqaModelSelection } from '../context-types.ts'
+import type { PromptLocale } from '../prompt-locale.ts'
 
 export { DIRECT_THREAD_ID_PREFIX, isDirectThreadId } from './direct-thread-id.ts'
 
@@ -31,6 +32,20 @@ export interface DirectThreadMessage {
   failure?: string
 }
 
+/** Only the last failed turn is retryable; its question/context are already in messages. */
+export interface DirectRetry extends SidebarqaModelSelection {
+  locale: PromptLocale
+  strategy: 'trim' | 'compressed'
+  degraded: boolean
+}
+
+interface DirectWriteOptions {
+  /** Save the exact route on failure; any other append clears it. */
+  retry?: DirectRetry
+  /** Replace the failed tail only if this is still the same failed turn. */
+  replaceFailure?: DirectRetry
+}
+
 /**
  * A 直答 thread: the whole multi-turn sidebar Q&A asked from one parent
  * session through the direct channel. Local-only by design — the model sees
@@ -41,6 +56,7 @@ export interface SidebarqaDirectThread {
   parentSessionId: string
   title: string
   messages: DirectThreadMessage[]
+  retry?: DirectRetry
   createdAt: number
   updatedAt: number
 }
@@ -110,10 +126,24 @@ export interface SidebarqaStore {
    * Returns the created thread.
    */
   createDirectThread(parentSessionId: string, title: string): SidebarqaDirectThread
-  /** Append turns to a direct thread (immutable update; unknown id is a no-op). */
-  appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[]): void
+  /** Append turns or commit a retry (immutable update; unknown id or stale retry is a no-op). */
+  appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[], options?: DirectWriteOptions): void
   /** Replace a direct thread's title (unknown id is a no-op). */
   retitleDirectThread(threadId: string, title: string): void
+}
+
+/** Never infer a missing or malformed retry route from the current settings. */
+function directRetryOf(raw: DirectRetry | undefined, messages: readonly DirectThreadMessage[]): DirectRetry | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const question = messages.at(-2)
+  const answer = messages.at(-1)
+  if (question?.role !== 'user' || !question.text.trim() || answer?.role !== 'assistant' || !answer.failure) return undefined
+  const { provider, model, reasoningEffort, locale, strategy, degraded } = raw
+  if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) return undefined
+  if (reasoningEffort !== undefined && (typeof reasoningEffort !== 'string' || !reasoningEffort.trim())) return undefined
+  if (locale !== 'zh' && locale !== 'en') return undefined
+  if ((strategy !== 'trim' && strategy !== 'compressed') || typeof degraded !== 'boolean') return undefined
+  return { provider, model, reasoningEffort, locale, strategy, degraded }
 }
 
 /** Parse the persisted direct threads, tolerating any corruption. */
@@ -148,6 +178,8 @@ function loadDirectThreads(): Record<string, SidebarqaDirectThread> {
         parentSessionId: thread.parentSessionId,
         title: typeof thread.title === 'string' ? thread.title : '',
         messages,
+        // A filtered transcript may no longer end in the original failed pair.
+        retry: messages.length === thread.messages?.length ? directRetryOf(thread.retry, messages) : undefined,
         createdAt: typeof thread.createdAt === 'number' ? thread.createdAt : 0,
         updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : 0,
       }
@@ -400,12 +432,18 @@ export function createSidebarqaStore(): SidebarqaStore {
       notify()
       return thread
     },
-    appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[]): void {
+    appendDirectMessages(threadId: string, messages: readonly DirectThreadMessage[], options?: DirectWriteOptions): void {
       const thread = directThreads[threadId]
       if (thread === undefined || messages.length === 0) return
+      const replacing = options?.replaceFailure
+      // A late stream must not overwrite a newer question or another retry's answer.
+      if (replacing && (thread.retry !== replacing || messages.length !== 1 || messages[0]?.role !== 'assistant')) return
+      const previous = replacing ? thread.messages.slice(0, -1) : thread.messages
+      const turns = [...previous, ...messages.map(message => ({ ...message }))]
       const next: SidebarqaDirectThread = {
         ...thread,
-        messages: [...thread.messages, ...messages.map(message => ({ ...message }))],
+        messages: turns,
+        retry: directRetryOf(options?.retry, turns),
         updatedAt: Date.now(),
       }
       directThreads = { ...directThreads, [threadId]: next }

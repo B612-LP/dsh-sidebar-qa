@@ -44,18 +44,22 @@ describe('resolveAnswerRoute', () => {
     expect(resolved.fallback).toBeUndefined()
   })
 
-  it('answers with the suggested route when the requested one has no adapter', async () => {
-    const llm = llmOf({ 'deepseek-account': ['deepseek-flash'] })
-    const resolved = await resolveAnswerRoute(
-      llm,
-      { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
-      { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' },
-    )
-    expect(resolved.route).toEqual({ provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' })
-    expect(resolved.fallback).toMatchObject({
-      provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high',
-      reason: 'provider "deepseek-official" is not registered on this host',
+  it('ignores a live legacy candidate when the requested provider has no adapter', async () => {
+    const llm = llmOf({ 'openai-codex': ['gpt-6.1-sol'] })
+    const list = vi.spyOn(llm, 'listModels')
+    const requested = { provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'off' }
+    const resolved = await resolveAnswerRoute(llm, requested, {
+      provider: 'openai-codex', model: 'gpt-6.1-sol', reasoningEffort: 'high',
     })
+    expect(resolved).toEqual({ route: requested })
+    expect(list.mock.calls).toEqual([['deepseek-official']])
+  })
+
+  it('resolves aliases only within the requested provider, keeping the original effort', async () => {
+    const llm = llmOf({ 'deepseek-account': ['deepseek-flash'], 'openai-codex': ['gpt-6.1-sol'] })
+    expect(await resolveAnswerRoute(llm, {
+      provider: 'deepseek-account', model: 'deepseek-v4-flash', reasoningEffort: 'off',
+    })).toEqual({ route: { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'off' } })
   })
 
   it('keeps the requested route when the suggestion is dead too, so the host reports its own error', async () => {

@@ -208,8 +208,8 @@ describe('historyStrategyOptions', () => {
   it('re-reads the language on every call (no frozen module table)', () => {
     const locale = new FakeLocale('zh')
     attachLocale(locale)
-    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('上下文策略')
+    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('直答上下文策略')
     locale.switchTo('en')
-    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('Context strategy')
+    expect(configFields().find(field => field.key === 'historyStrategy')?.label).toBe('Direct context strategy')
   })
 })

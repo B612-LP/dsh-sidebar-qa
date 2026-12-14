@@ -19,7 +19,9 @@ interface FakeResponse {
   statusCode: number
   body: string
   writeHead(status: number): void
-  end(body: string): void
+  once(): void
+  write(line: string): boolean
+  end(body?: string): void
 }
 
 function fakeRequest(headers: Record<string, string>, method = 'config', payload: object = {}): unknown {
@@ -27,6 +29,7 @@ function fakeRequest(headers: Record<string, string>, method = 'config', payload
     method: 'POST',
     url: `/sidebarqa/api/${method}`,
     headers,
+    once() {},
     async *[Symbol.asyncIterator]() {
       yield Buffer.from(JSON.stringify(payload))
     },
@@ -38,7 +41,9 @@ function fakeResponse(): FakeResponse {
     statusCode: 0,
     body: '',
     writeHead(status: number): void { this.statusCode = status },
-    end(body: string): void { this.body = body },
+    once() {},
+    write(line: string) { this.body += line; return true },
+    end(body = '') { this.body += body },
   }
 }
 
@@ -342,6 +347,33 @@ function mount(faces: HostFaces): (headers: Record<string, string>, method?: str
     return response
   }
 }
+
+describe('/sidebarqa/api/answer route isolation', () => {
+  it('returns the missing adapter failure without ever calling the suggested parent model', async () => {
+    const stream = vi.fn(async function* (_request: SidebarqaLlmRequest) {
+      yield { type: 'finish', reason: { kind: 'error', failure: { message: 'DeepSeek adapter missing' } } }
+    })
+    const call = mount({ llm: {
+      listProviders: () => [{ id: 'openai-codex', name: 'Main' }],
+      listModels: async () => [],
+      stream,
+    } })
+    const requested = { provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'off' }
+    const response = await call({ host: '127.0.0.1' }, 'answer', {
+      ...requested,
+      fallback: { provider: 'openai-codex', model: 'main-model', reasoningEffort: 'high' },
+      messages: [{ role: 'user', text: 'why?' }],
+    })
+    expect(response.statusCode).toBe(200)
+    expect(response.body.trim().split('\n').map(line => JSON.parse(line))).toEqual([
+      { type: 'start', model: 'deepseek-official/deepseek-v4-flash' },
+      { type: 'end', failure: 'DeepSeek adapter missing' },
+    ])
+    expect(stream).toHaveBeenCalledOnce()
+    expect(stream.mock.calls[0]?.[0]).toMatchObject(requested)
+    expect(stream.mock.calls[0]?.[0]).not.toHaveProperty('fallback')
+  })
+})
 
 describe('/sidebarqa/api host peer admission', () => {
   it('uses an owner peer supplied by the host even when the legacy fence lacks the proxy authority', async () => {

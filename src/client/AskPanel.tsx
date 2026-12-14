@@ -1,15 +1,5 @@
-/**
- * The `dsh-sidebar-qa:ask` tab: an embedded conversation view for the current
- * session's follow-up thread. A follow-up is either a DIRECT thread (直答: one
- * bare model call per turn, stored only in this plugin's local store — no DSH
- * session, no agent loop, no preset system prompt or tools) or a real
- * workspace session (会话: the agent loop, tools available, context inherited
- * per the history strategy). In both cases the Q&A happens IN the panel — the
- * transcript streams here and a composer at the bottom continues the
- * conversation, without ever jumping to the child session's main window.
- * Selecting text + 提问 starts a new (nested) follow-up from whatever session
- * is currently open, on the channel the composer chip shows.
- */
+/** Local direct Q&A plus a reader for legacy follow-ups. All new Agent
+ * conversations live in the native sidechat tab, never the main list. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { MarkdownText, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -20,7 +10,8 @@ import type {
   SidebarqaPendingQuote,
   SidebarqaTabComponentProps,
 } from '../context-types.ts'
-import type { SidebarqaAnswerChannel, SidebarqaHistoryStrategy } from '../config.ts'
+import type { Branches } from './branches.ts'
+import { docInsertText } from './doc-source.ts'
 import { applyAssistantStreamFrame, lastEndSeedIndex, liveStreamOf, transcriptRowsOf, type TranscriptRow } from './answer.ts'
 import {
   followUpAvailability,
@@ -29,24 +20,24 @@ import {
   type FollowUpAvailability,
 } from './history-scope.ts'
 import { parseUserMessage } from './injection.ts'
-import { askFollowUp, loadConfig, sendFollowUp, titleSideSessionOnce } from './orchestrate.ts'
-import { askDirect } from './ask-direct.ts'
+import { sendFollowUp, titleSideSessionOnce } from './orchestrate.ts'
+import { askDirect, canRetryDirect } from './ask-direct.ts'
 import { sidebarqaApi, type SidebarqaConfigView } from './api.ts'
 import { resolveModelSeat } from './model-seat.ts'
 import { t } from './locales.ts'
 import { useLocaleRevision } from './use-locale.ts'
 import { ChannelSelect } from './ChannelSelect.tsx'
-import { StrategySelect } from './StrategySelect.tsx'
 import { ModelSelect } from './ModelSelect.tsx'
 import { ContextMeter } from './ContextMeter.tsx'
 import { resolveAskMode } from './ask-mode.ts'
 import { isNearBottom } from './scroll-follow.ts'
-import { eventsOfRecords, followSession, mergeEntries, sessionAddress } from './session-wire.ts'
+import { eventsOfRecords, followSession, mergeEntries, mintRequestId, sessionAddress } from './session-wire.ts'
 import { isDirectThreadId, type SidebarqaStore } from './store.ts'
 import css from './ask-panel.module.css'
 
 interface AskPanelProps extends Omit<SidebarqaTabComponentProps, 'store'> {
   store: SidebarqaStore
+  branches: Branches
 }
 
 type Phase = 'idle' | 'asking' | 'answering' | 'error'
@@ -80,7 +71,7 @@ interface DirectLive {
 type PanelTranscriptRow = TranscriptRow & { reasoning?: string }
 
 export function AskPanel(props: AskPanelProps) {
-  const { ctx, scope, visible, store, sidebar } = props
+  const { ctx, scope, visible, store, sidebar, branches } = props
   // Follow the DSH language: t() reads at call time, so this single root
   // re-render re-localizes the whole subtree (keep it free of React.memo).
   const localeRevision = useLocaleRevision()
@@ -137,18 +128,16 @@ export function AskPanel(props: AskPanelProps) {
   const [question, setQuestion] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
-  const [strategy, setStrategy] = useState<SidebarqaHistoryStrategy>('compressed')
+  const [upgrading, setUpgrading] = useState(false)
+  const [failedUpgrade, setFailedUpgrade] = useState(false)
+  const draftKey = useRef<string | null>(null)
+  const links = useSyncExternalStore(branches.subscribe, () => branches.snapshot(sessionId))
+  useEffect(() => {
+    if (visible && sessionId) void branches.refresh(sessionId).catch(() => {})
+  }, [branches, sessionId, visible])
   const [strategyNote, setStrategyNote] = useState<string | null>(null)
-  // Model picked in the panel for the NEXT ask (new-ask mode only): applied to
-  // compressed/trim children; inherit children keep the parent's model anyway.
   const [pendingModel, setPendingModel] = useState<SidebarqaModelSelection | null>(null)
-  // The resolved plugin config; null while it loads (the seat then falls back
-  // to the read session's own model rather than a half-empty chip).
   const [config, setConfig] = useState<SidebarqaConfigView | null>(null)
-  // The channel of the NEXT ask (new-ask mode only), seeded from the config's
-  // default; a thread under way is already one channel or the other, so the
-  // chip hides in conversation mode like the strategy chip does.
-  const [channel, setChannel] = useState<SidebarqaAnswerChannel>('direct')
   const [directLive, setDirectLive] = useState<DirectLive | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // MarkdownText's localized chrome. `labels` is the ONLY vocabulary the host
@@ -184,11 +173,11 @@ export function AskPanel(props: AskPanelProps) {
   // What the panel actually follows: the selected follow-up, unless it is stale.
   const following = staleStatus ? null : activeChildId
   const followingIsDirect = following !== null && isDirectThreadId(following)
-  // The ask being composed — or read — goes through the direct channel when
-  // the followed thread is one, or when the composer chip says so for a new ask.
-  const directMode = following !== null ? followingIsDirect : channel === 'direct'
-  // A direct thread's record (the transcript source); null for sessions.
   const directThread = followingIsDirect ? snapshot.directThreads[following] ?? null : null
+  const directMode = following === null || followingIsDirect
+  const upgraded = directThread !== null && links.branches.some(b => b.branchId === directThread.id)
+  const archivedUpgrade = directThread !== null && links.archivedDirectIds?.includes(directThread.id) === true
+  const preferAgent = following === null && config?.answerChannel === 'session'
   // A direct answer runs in THIS panel (no session to poll): its running flag
   // is the live state, and only for the thread it belongs to.
   const activeRunning = following === null
@@ -196,11 +185,6 @@ export function AskPanel(props: AskPanelProps) {
     : followingIsDirect
       ? directLive !== null && directLive.threadId === following && directLive.running
       : sessionList.byId[following]?.running === true
-  // The context meter binds to the session the ask is about: the active side
-  // session when continuing, the parent when starting a new ask (the future
-  // side session does not exist yet — and the parent's occupancy is exactly
-  // what tells the user whether 全量继承 or 裁切 is the right call). A direct
-  // answer never touches that window, so it gets no meter.
   const toolSessionId = following !== null && !followingIsDirect ? following : sessionId
   // The model seat needs more than an id: a new ask must NOT write the asked
   // session's model (issue #10), so the binding also says how a pick lands.
@@ -211,11 +195,11 @@ export function AskPanel(props: AskPanelProps) {
     () => resolveModelSeat({
       activeChildId: followingIsDirect ? null : following,
       parentSessionId: sessionId,
-      strategy: directMode ? 'compressed' : strategy,
+      strategy: 'compressed',
       pendingModel,
       config,
     }),
-    [following, followingIsDirect, sessionId, directMode, strategy, pendingModel, config],
+    [following, followingIsDirect, sessionId, pendingModel, config],
   )
 
   // ── Fork-seed anchored transcript ─────────────────────────────────────────
@@ -276,6 +260,7 @@ export function AskPanel(props: AskPanelProps) {
       ...message.reasoning === undefined ? {} : { reasoning: message.reasoning },
       ...message.failure === undefined ? {} : { failure: message.failure },
     }))
+    if (directLive?.threadId === directThread.id && directLive.running && rows.at(-1)?.failure !== undefined) rows.pop()
     if (directLive !== null && directLive.threadId === directThread.id && directLive.running && rows.at(-1)?.role !== 'assistant' && (directLive.text !== '' || directLive.reasoning.trim() !== '')) {
       // Keep the live row's key when it settles so an expanded disclosure stays open.
       rows.push({ role: 'assistant', text: directLive.text, reasoning: directLive.reasoning, seq: rows.length + 1, live: true })
@@ -341,20 +326,26 @@ export function AskPanel(props: AskPanelProps) {
     return () => observer.disconnect()
   }, [following, followingIsDirect, visible, rows.length])
 
-  // Seed the per-ask channel + strategy selectors — and the model seat's drafted
-  // default — from the configured values. One request feeds all.
+  // Never use the parent model for Direct just because config is late.
   useEffect(() => {
     let cancelled = false
-    void sidebarqaApi.config().then((view) => {
-      if (cancelled) return
-      // An older host without the field keeps the session channel (the only
-      // one it can serve); the built-in default of a current host is `direct`.
-      setChannel(view.answerChannel ?? 'session')
-      setStrategy(view.historyStrategy ?? 'compressed')
-      setConfig(view)
-    }).catch(() => { /* keep the built-in defaults; the seat falls back too */ })
+    if (visible) void sidebarqaApi.config().then(view => {
+      if (!cancelled) setConfig(view)
+    }).catch(() => { if (!cancelled) setConfig(null) })
     return () => { cancelled = true }
-  }, [])
+  }, [visible])
+
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!visible || !el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+  }, [question, visible, following])
+
+  useEffect(() => {
+    draftKey.current = null
+    setFailedUpgrade(false)
+  }, [sessionId, following, pendingQuote])
 
   // A new pending quote switches the panel back to "start a new follow-up".
   useEffect(() => {
@@ -513,13 +504,41 @@ export function AskPanel(props: AskPanelProps) {
     if (!activeRunning) setPhase(prev => (prev === 'answering' ? 'idle' : prev))
   }, [activeRunning])
 
-  const submit = async (): Promise<void> => {
-    const q = question.trim()
-    // A stale selection must never be pushed anywhere: `following` is null for
-    // it, and falling through to the new-ask branch would silently START a new
-    // follow-up from the parent while the user believes they are continuing the
-    // selected one. The composer is disabled in that state as well.
-    if (q === '' || phase === 'asking' || directLive?.running === true || staleStatus) return
+  const busy = upgrading || phase === 'asking' || directLive?.running === true
+  const upgrade = async (): Promise<void> => {
+    if (busy || staleStatus || !directMode || archivedUpgrade) return
+    setUpgrading(true)
+    setError(null)
+    draftKey.current ??= mintRequestId()
+    const quote = directThread ? null : pendingQuote
+    try {
+      await branches.open({
+        parentSessionId: sessionId, branchId: draftKey.current,
+        thread: directThread ?? undefined, draft: question,
+        quote: quote?.doc ? docInsertText(quote.doc, quote.text) : quote?.text,
+      })
+      if (quote) {
+        store.setPendingQuote(sessionId, null)
+        consumeMeta()
+      }
+      setQuestion('')
+      setFailedUpgrade(false)
+      draftKey.current = null
+      setPhase('idle')
+    } catch (err) {
+      setFailedUpgrade(true)
+      setPhase('error')
+      setError(t('askSideError', { detail: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setUpgrading(false)
+    }
+  }
+
+  const submit = async (retry = false): Promise<void> => {
+    const q = retry ? '' : question.trim()
+    if ((!retry && !q) || busy || staleStatus || upgraded || archivedUpgrade) return
+    if (preferAgent) return upgrade()
+    setFailedUpgrade(false)
     setPhase('asking')
     setError(null)
     setStrategyNote(null)
@@ -528,18 +547,22 @@ export function AskPanel(props: AskPanelProps) {
     try {
       if (goesDirect) {
         // ── direct channel: no session, the turn streams into the store ──────
-        const effectiveConfig = config ?? await loadConfig(ctx)
+        const effectiveConfig = config ?? await sidebarqaApi.config()
+        if (following === null && effectiveConfig.answerChannel === 'session') {
+          setPhase('idle')
+          return await upgrade()
+        }
         const threadId = followingIsDirect ? following : null
         const result = await askDirect(
           ctx,
           store,
           effectiveConfig,
           {
-            parentSessionId: sessionId,
-            threadId,
+            parentSessionId: directThread?.parentSessionId ?? sessionId,
+            threadId, retry,
             quote: threadId === null ? pendingQuote : null,
             question: q,
-            modelOverride: pendingModel ?? undefined,
+            modelOverride: retry ? undefined : pendingModel ?? undefined,
           },
           (event) => {
             if (event.type === 'thread') {
@@ -548,7 +571,6 @@ export function AskPanel(props: AskPanelProps) {
               setActiveChildId(event.threadId)
               setDirectLive({ threadId: event.threadId, text: '', reasoning: '', running: true })
             } else if (event.type === 'attempt') {
-              // Also the parent-model fallback's restart: the live text resets.
               setDirectLive({ threadId: event.threadId, text: '', reasoning: '', running: true })
               setPhase('answering')
             } else if (event.type === 'delta') {
@@ -562,18 +584,9 @@ export function AskPanel(props: AskPanelProps) {
             }
           },
         )
-        // The notes of this ask: what the user should know about it. They are
-        // shown for EVERY turn — a fallback on the third turn is just as
-        // visible as one on the first.
         const notes = [
           ...(threadId === null && effectiveConfig.historyStrategy === 'inherit' ? [t('askDirectInheritUnavailable')] : []),
           ...(result.degraded ? [t('askContextIncomplete')] : []),
-          ...(result.modelFallback && result.acceptedSelection !== undefined
-            ? [t('askModelFallback', {
-                model: `${result.acceptedSelection.provider}/${result.acceptedSelection.model}`,
-                effort: result.acceptedSelection.reasoningEffort ?? t('modelProviderDefault'),
-              })]
-            : []),
         ]
         if (threadId === null) {
           store.setPendingQuote(sessionId, null)
@@ -583,46 +596,11 @@ export function AskPanel(props: AskPanelProps) {
         }
         if (notes.length > 0) setStrategyNote(notes.join(' '))
         setPhase('answering')
-      } else if (following === null) {
-        // ── session channel: a real follow-up session ────────────────────────
-        const result = await askFollowUp(
-          ctx,
-          store,
-          {
-            parentSessionId: sessionId,
-            quote: pendingQuote ?? { text: '' },
-            question: q,
-            strategy,
-            modelOverride: pendingModel ?? undefined,
-          },
-          (next) => {
-            if (next === 'answering') setPhase('answering')
-          },
-        )
-        setActiveChildId(result.sideSessionId)
-        // The inherit fork can degrade to compressed when the parent is
-        // mid-turn; surface that so the user knows the context was not full.
-        const notes = [
-          ...(result.strategy !== strategy ? [t('askDegradedToCompressed')] : []),
-          ...(result.degraded ? [t('askContextIncomplete')] : []),
-          ...(result.modelFallback && result.acceptedSelection !== undefined
-            ? [t('askModelFallback', {
-              model: `${result.acceptedSelection.provider}/${result.acceptedSelection.model}`,
-              effort: result.acceptedSelection.reasoningEffort ?? t('modelProviderDefault'),
-            })]
-            : []),
-        ]
-        if (notes.length > 0) setStrategyNote(notes.join(' '))
-        store.setPendingQuote(sessionId, null)
-        // Consume a meta-carried quote after it was sent, so refocusing the tab
-        // (or a page reload, where the meta persists) never resurfaces it.
-        consumeMeta()
-        setPhase('answering')
-      } else {
+      } else if (following !== null) {
         await sendFollowUp(ctx, following, q)
         setPhase('answering')
       }
-      setQuestion('')
+      if (!retry) setQuestion(prev => prev === question ? '' : prev)
     } catch (err) {
       setPhase('error')
       setError(err instanceof Error ? err.message : String(err))
@@ -633,9 +611,6 @@ export function AskPanel(props: AskPanelProps) {
     }
   }
 
-  // While a direct answer streams the composer is busy too: one answer at a
-  // time keeps the live state (and the thread's turn order) unambiguous.
-  const busy = phase === 'asking' || directLive?.running === true
   // A parked quote only owns the view while no follow-up is selected: the
   // switcher can always return to an existing conversation, and the 新追问
   // button returns to the parked quote (see resolveAskMode). A stale selection
@@ -691,7 +666,7 @@ export function AskPanel(props: AskPanelProps) {
                   stale ? css.switcherStale : '',
                 ].filter(Boolean).join(' ')}
                 title={stale ? `${label} · ${statusLabel}` : label}
-                disabled={stale}
+                disabled={stale || busy}
                 onClick={() => { setActiveChildId(id); setPhase('idle'); setError(null) }}
               >
                 {stale ? `${label} · ${statusLabel}` : label}
@@ -701,6 +676,7 @@ export function AskPanel(props: AskPanelProps) {
           <button
             type="button"
             className={css.newAsk}
+            disabled={busy}
             onClick={() => { setActiveChildId(null); setPhase('idle'); setError(null) }}
           >
             {t('askNewAsk')}
@@ -748,6 +724,7 @@ export function AskPanel(props: AskPanelProps) {
             anchorSeq={directThread !== null ? null : anchorSeq}
             anchorRef={anchorRowRef}
             hasOlder={directThread !== null ? false : hasOlder}
+            retry={!busy && !upgraded && !archivedUpgrade && canRetryDirect(directThread) ? () => { void submit(true) } : undefined}
           />
         )}
         {!staleStatus && mode === 'start' && (
@@ -775,41 +752,38 @@ export function AskPanel(props: AskPanelProps) {
         <div className={css.busyHint}>{t(directMode ? 'askPreparingDirect' : 'askPreparing')}</div>
       )}
 
-      {/* DSH-style composer card: the same capsule chrome as the main
-          conversation's input bar — textarea on top, action row below
-          (channel + strategy chips left; model seat + context meter + send
-          right). A stale selection leaves nothing to continue, so the
-          composer is disabled outright rather than silently retargeted at
-          the parent. */}
+      {upgrading && <div className={css.upgrading} role="status">{t('askUpgrading')}</div>}
+      {archivedUpgrade ? <div className={css.emptyHint}>{t('histArchived')}</div>
+        : upgraded && !failedUpgrade && !question ? (
+          <div className={css.upgrading}>
+            <button className={css.retry} type="button" disabled={busy} onClick={() => { void upgrade() }}>{t('askOpenAgent')}</button>
+          </div>
+        ) : (
       <div className={css.card}>
         <textarea
           ref={inputRef}
           className={css.input}
           placeholder={staleStatus ? t('askStaleComposer') : t('askComposerPlaceholder')}
           value={question}
-          disabled={staleStatus}
+          disabled={staleStatus || upgrading}
+          rows={1}
           onChange={(event) => { setQuestion(event.target.value) }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
-              void submit()
+              if (upgraded || preferAgent) void upgrade()
+              else void submit()
             }
           }}
         />
         <div className={css.row}>
           <div className={css.tools}>
-            {following === null && !staleStatus && (
-              <>
-                <ChannelSelect value={channel} disabled={busy} onChange={setChannel} />
-                {/* The history strategy only matters when a session is created. */}
-                {channel === 'session' && (
-                  <StrategySelect value={strategy} disabled={busy} onChange={setStrategy} />
-                )}
-              </>
+            {directMode && !staleStatus && (
+              <ChannelSelect disabled={busy} onUpgrade={() => { void upgrade() }} />
             )}
           </div>
           <div className={css.trailing}>
-            <ModelSelect
+            {!preferAgent && !upgraded && <ModelSelect
               ctx={ctx}
               sessionId={seat.sessionId}
               mode={seat.mode}
@@ -819,16 +793,16 @@ export function AskPanel(props: AskPanelProps) {
               // Only a draft feeds `pendingModel`: a switch made on a child
               // session must not silently become the next new ask's model.
               onChange={seat.mode === 'draft' ? setPendingModel : undefined}
-            />
+            />}
             {/* A direct answer has no DSH session to measure. */}
             {!directMode && <ContextMeter ctx={ctx} sessionId={toolSessionId} />}
-            <Tooltip label={t('askSend')} side="top" delayMs={500}>
+            <Tooltip label={t(preferAgent || upgraded ? 'askOpenAgent' : 'askSend')} side="top" delayMs={500}>
               <button
                 type="button"
                 className={css.primary}
-                aria-label={t('askSend')}
+                aria-label={t(preferAgent || upgraded ? 'askOpenAgent' : 'askSend')}
                 disabled={question.trim() === '' || busy || staleStatus}
-                onClick={() => { void submit() }}
+                onClick={() => { if (preferAgent || upgraded) void upgrade(); else void submit() }}
               >
                 {/* The host composer's send glyph (design 34:10465). */}
                 <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
@@ -838,10 +812,12 @@ export function AskPanel(props: AskPanelProps) {
             </Tooltip>
           </div>
         </div>
-      </div>
+      </div>)}
 
       {phase === 'error' && error !== null && (
-        <div className={css.error}>{t('errAskFailed', { detail: error })}</div>
+        <div role="alert" className={css.error}>{failedUpgrade ? error : t('errAskFailed', { detail: error })}
+          {failedUpgrade && <button type="button" className={css.retry} disabled={busy} onClick={() => { void upgrade() }}>{t('commonRetry')}</button>}
+        </div>
       )}
     </div>
   )
@@ -858,6 +834,7 @@ function Transcript({
   anchorSeq,
   anchorRef,
   hasOlder,
+  retry,
   labels,
 }: {
   rows: readonly PanelTranscriptRow[]
@@ -867,6 +844,7 @@ function Transcript({
   anchorSeq: number | null
   anchorRef: RefObject<HTMLDivElement>
   hasOlder: boolean
+  retry?: () => void
 }) {
   if (rows.length === 0) {
     return <div className={css.emptyHint}>{t('askGenerating')}</div>
@@ -896,6 +874,9 @@ function Transcript({
                   {...row.failure === undefined ? {} : { failure: row.failure }}
                   labels={labels}
                 />}
+            {index === lastIndex && row.failure !== undefined && retry && (
+              <button type="button" className={css.retry} onClick={retry}>{t('commonRetry')}</button>
+            )}
           </div>
         )
       })}

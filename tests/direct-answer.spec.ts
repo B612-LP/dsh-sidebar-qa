@@ -64,6 +64,18 @@ describe('direct answer host and frames', () => {
     expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'end', failure: 'offline' }])
   })
 
+  it('keeps a throw without a message after partial output retryable across the wire', async () => {
+    const llm = { stream: async function* () {
+      yield { type: 'text-delta', index: 0, text: 'partial' }
+      throw new Error()
+    } } as unknown as SidebarqaLlmService
+    const frames = []
+    for await (const frame of directAnswerFrames(llm, parseDirectAnswerRequest(payload), new AbortController().signal)) {
+      frames.push(parseAnswerFrame(encodeAnswerFrame(frame)))
+    }
+    expect(frames.at(-1)).toEqual({ type: 'end', failure: 'error' })
+  })
+
   it('round-trips lines and sanitizes untrusted usage', () => {
     expect(parseAnswerFrame(encodeAnswerFrame({ type: 'delta', text: '多\n行' }))).toEqual({ type: 'delta', text: '多\n行' })
     expect(parseAnswerFrame(encodeAnswerFrame({ type: 'reasoning-delta', text: '思\n考' }))).toEqual({ type: 'reasoning-delta', text: '思\n考' })
@@ -72,20 +84,18 @@ describe('direct answer host and frames', () => {
     expect(() => parseAnswerFrame('{"type":"unknown"}')).toThrow()
   })
 
-  it('validates the suggested fallback route of a request', () => {
-    expect(parseDirectAnswerRequest({ ...payload, fallback: { provider: 'other', model: 'other-model' } }).fallback).toEqual({ provider: 'other', model: 'other-model' })
-    expect(parseDirectAnswerRequest({ ...payload, fallback: { provider: '', model: 'other-model' } }).fallback).toBeUndefined()
-    expect(() => parseDirectAnswerRequest({ ...payload, fallback: { provider: 'other' } })).toThrow()
-    expect(() => parseDirectAnswerRequest({ ...payload, fallback: 'other' })).toThrow()
+  it('strips legacy fallback suggestions before resolving the request', () => {
+    for (const fallback of [{ provider: 'other', model: 'other-model' }, { provider: 'other' }, 'other']) {
+      expect(parseDirectAnswerRequest({ ...payload, fallback })).toStrictEqual(parseDirectAnswerRequest(payload))
+    }
   })
 
-  it('reports the replaced route in the start frame, and the frame survives a round-trip', async () => {
-    const llm = { stream: async function* () { yield { type: 'text-delta', index: 0, text: '答' } } } as unknown as SidebarqaLlmService
-    const fallback = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high', reason: 'provider "deepseek-official" is not registered on this host' }
+  it('never reports a substituted model even if a legacy caller supplies a fallback', async () => {
+    const llm = { stream: async function* () { yield { type: 'finish', reason: { kind: 'error' } } } } as unknown as SidebarqaLlmService
+    const fallback = { provider: 'parent', model: 'pm', reasoningEffort: 'high', reason: 'missing provider' }
     const frames = []
     for await (const frame of directAnswerFrames(llm, parseDirectAnswerRequest(payload), new AbortController().signal, fallback)) frames.push(frame)
-    expect(frames[0]).toEqual({ type: 'start', model: 'p/m', fallback })
-    expect(parseAnswerFrame(encodeAnswerFrame(frames[0]!))).toEqual({ type: 'start', model: 'p/m', fallback })
+    expect(frames).toEqual([{ type: 'start', model: 'p/m' }, { type: 'end', failure: 'error' }])
   })
 })
 

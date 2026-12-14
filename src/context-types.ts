@@ -82,9 +82,10 @@ export interface SidebarqaSurfaceSnapshot {
   events: SidebarqaSurfaceEvent[]
 }
 
-/** The sessionQuery service face (only readSurface is needed). */
+/** Full logs can locate a specific reply even after its surface was compacted. */
 export interface SidebarqaSessionQueryService {
   readSurface(sessionId: string): Promise<SidebarqaSurfaceSnapshot>
+  readSession?(sessionId: string): Promise<{ events: readonly SidebarqaSurfaceEvent[] }>
 }
 
 /** One message passed to the fast summarize model (structural Message mirror). */
@@ -378,7 +379,7 @@ export interface SidebarqaSessionSummary {
   displayTitle: string
   cwd?: string
   parentId?: string
-  origin?: 'subagent'
+  origin?: 'subagent' | 'side'
   running: boolean
   blank: boolean
   /** Epoch ms of the session's last activity (the left panel's "最近访问" source). */

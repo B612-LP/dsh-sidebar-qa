@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { askDirect } from '../src/client/ask-direct.ts'
+import { askDirect, canRetryDirect } from '../src/client/ask-direct.ts'
 import { SidebarqaApiError, sidebarqaApi } from '../src/client/api.ts'
 import { currentModelOf } from '../src/client/session-wire.ts'
 import { createSidebarqaStore } from '../src/client/store.ts'
@@ -82,14 +82,14 @@ describe('direct multi-turn orchestration', () => {
     expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject(hostDefault)
   })
 
-  it('suggests the main conversation route with a pinned request, for the host to accept or refuse', async () => {
+  it('never suggests or reads the parent model for a pinned request', async () => {
     const store = createSidebarqaStore()
     vi.mocked(currentModelOf).mockReturnValue({ provider: 'parent', model: 'pm', reasoningEffort: 'high' })
     await askDirect(ctx, store, config, input)
-    expect(vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]).toMatchObject({
-      provider: 'configured-route', model: 'configured-model',
-      fallback: { provider: 'parent', model: 'pm', reasoningEffort: 'high' },
-    })
+    const request = vi.mocked(sidebarqaApi.answer).mock.calls[0]![0]
+    expect(request).toMatchObject({ provider: 'configured-route', model: 'configured-model' })
+    expect(request).not.toHaveProperty('fallback')
+    expect(currentModelOf).not.toHaveBeenCalled()
   })
 
   it('rejects missing parent inheritance before creating a thread', async () => {
@@ -152,6 +152,113 @@ describe('direct multi-turn orchestration', () => {
     expect(result.modelFallback).toBeUndefined()
     expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
     expect(store.directThreadOf(result.threadId)?.messages.at(-1)).toEqual({ role: 'assistant', text: 'partial', failure: 'interrupted' })
+  })
+
+  it('retries the exact first request across reload without a fresh background, route or user turn', async () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) })
+    const store = createSidebarqaStore()
+    vi.mocked(sidebarqaApi.context).mockResolvedValueOnce({ text: 'original background', degraded: true, sourceSeq: 2 })
+    const answer = vi.mocked(sidebarqaApi.answer)
+    answer.mockImplementationOnce(async (_payload, send) => {
+      send({ type: 'reasoning-delta', text: 'partial reasoning' })
+      send({ type: 'delta', text: 'partial answer' })
+      send({ type: 'end', failure: 'interrupted' })
+    })
+    const modelOverride = { provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'high' }
+    const { threadId } = await askDirect(ctx, store, config, { ...input, modelOverride })
+    const original = answer.mock.calls[0]![0]
+    expect(original).toMatchObject(modelOverride)
+    expect(original.messages[0]?.text).toContain('original background')
+    expect(original.messages[0]?.text).toContain('quoted')
+    const restored = createSidebarqaStore()
+    expect(canRetryDirect(restored.directThreadOf(threadId))).toBe(true)
+    const events: string[] = []
+    const result = await askDirect(ctx, restored, { ...config, historyStrategy: 'compressed', answerModelSource: 'parent' }, {
+      parentSessionId: 'main', threadId, retry: true, quote: null, question: '',
+      modelOverride: { provider: 'main-provider', model: 'main-model' },
+    }, e => events.push(e.type))
+    expect(result).toEqual({ threadId, parentSessionId: 'main', strategy: 'trim', degraded: true })
+    expect(currentModelOf).not.toHaveBeenCalled()
+    expect(sidebarqaApi.context).toHaveBeenCalledOnce()
+    expect(answer).toHaveBeenCalledTimes(2)
+    expect(answer.mock.calls[1]![0]).toStrictEqual(original)
+    expect(events).toEqual(['thread', 'attempt', 'delta'])
+    expect(restored.childrenOf('main')).toEqual([threadId])
+    expect(restored.directThreadOf(threadId)?.messages).toEqual([...original.messages, { role: 'assistant', text: 'first answer' }])
+    expect(canRetryDirect(createSidebarqaStore().directThreadOf(threadId))).toBe(false)
+  })
+
+  it('replaces only the latest failed answer on repeated failures, then clears retry on success', async () => {
+    const store = createSidebarqaStore()
+    const { threadId } = await askDirect(ctx, store, config, input)
+    const answer = vi.mocked(sidebarqaApi.answer)
+    answer.mockRejectedValueOnce(new SidebarqaApiError('network', 'secret')).mockImplementationOnce(async (_payload, send) => {
+      send({ type: 'delta', text: 'partial' })
+      send({ type: 'end', failure: 'still offline' })
+    })
+    await askDirect(ctx, store, config, { ...input, threadId, question: 'follow-up?' })
+    const saved = store.directThreadOf(threadId)!.messages.slice(0, -1)
+    const retry = { ...input, threadId, retry: true, question: 'ignored draft' }
+    const failed = await askDirect(ctx, store, unpinned, retry)
+    expect(failed.failure).toBe('still offline')
+    expect(store.directThreadOf(threadId)?.messages).toEqual([...saved, { role: 'assistant', text: 'partial', failure: failed.failure }])
+    expect(canRetryDirect(store.directThreadOf(threadId))).toBe(true)
+    await askDirect(ctx, store, unpinned, retry)
+    expect(answer.mock.calls.slice(1).map(([payload]) => payload)).toEqual(Array(3).fill(answer.mock.calls[1]![0]))
+    expect(answer.mock.calls[1]![0].messages).toEqual(saved)
+    expect(store.directThreadOf(threadId)?.messages).toEqual([...saved, { role: 'assistant', text: 'first answer' }])
+    expect(canRetryDirect(store.directThreadOf(threadId))).toBe(false)
+    expect(sidebarqaApi.context).toHaveBeenCalledOnce()
+    await expect(askDirect(ctx, store, config, retry)).rejects.toThrow('no retryable')
+    expect(answer).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not reroute an inherited failure if its parent model changes', async () => {
+    const store = createSidebarqaStore()
+    const follow = { ...config, answerModelSource: 'parent' as const }
+    vi.mocked(currentModelOf).mockReturnValueOnce({ provider: 'original', model: 'm1' }).mockReturnValue({ provider: 'new', model: 'm2' })
+    vi.mocked(sidebarqaApi.answer).mockRejectedValueOnce(new Error('offline'))
+    const { threadId } = await askDirect(ctx, store, follow, input)
+    await askDirect(ctx, store, follow, { ...input, threadId, retry: true })
+    expect(currentModelOf).toHaveBeenCalledOnce()
+    expect(vi.mocked(sidebarqaApi.answer).mock.calls[1]?.[0]).toMatchObject({ provider: 'original', model: 'm1' })
+  })
+
+  it('refuses a missing thread, mismatched parent, or legacy failed tail without a proven route', async () => {
+    const store = createSidebarqaStore()
+    vi.mocked(sidebarqaApi.answer).mockRejectedValueOnce(new Error('offline'))
+    const { threadId } = await askDirect(ctx, store, config, input)
+    const legacy = store.createDirectThread('main', 'legacy')
+    store.appendDirectMessages(legacy.id, [{ role: 'user', text: 'q' }, { role: 'assistant', text: '', failure: 'offline' }])
+    const before = store.getSnapshot()
+    for (const override of [{ threadId: null }, { threadId, parentSessionId: 'other' }, { threadId: legacy.id }]) {
+      await expect(askDirect(ctx, store, config, { ...input, ...override, retry: true })).rejects.toThrow('no retryable')
+    }
+    expect(store.getSnapshot()).toBe(before)
+    expect(sidebarqaApi.answer).toHaveBeenCalledOnce()
+    expect(sidebarqaApi.context).toHaveBeenCalledOnce()
+  })
+
+  it('prevents duplicate retry calls and discards a late result after a new question', async () => {
+    const store = createSidebarqaStore()
+    const answer = vi.mocked(sidebarqaApi.answer)
+    answer.mockRejectedValueOnce(new Error('offline'))
+    const { threadId } = await askDirect(ctx, store, config, input)
+    const retry = { ...input, threadId, retry: true }
+    let finish!: () => void
+    answer.mockImplementationOnce((_payload, send) => new Promise<void>(resolve => {
+      finish = () => { send({ type: 'delta', text: 'late' }); send({ type: 'end' }); resolve() }
+    }))
+    const pending = askDirect(ctx, store, config, retry)
+    await expect(askDirect(ctx, store, config, retry)).rejects.toThrow('already in progress')
+    expect(answer).toHaveBeenCalledTimes(2)
+    await askDirect(ctx, store, config, { ...input, threadId, question: 'new question' })
+    const after = store.getSnapshot()
+    finish()
+    await pending
+    expect(store.getSnapshot()).toBe(after)
+    expect(canRetryDirect(store.directThreadOf(threadId))).toBe(false)
   })
 
   it('keeps reasoning separate through events, persistence and subsequent turns', async () => {

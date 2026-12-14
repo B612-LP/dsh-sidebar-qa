@@ -1,110 +1,101 @@
-/*
- * Colors come from the DSH design platform (packages/client/ui-theme). The
- * `--dsw-alias-*` tokens are declared on <body> and re-declared under
- * `body[data-ds-dark-theme]`, so this panel follows the app's light/dark
- * scheme automatically — no per-theme rules needed here.
- */
+/* Use the Conversation text axes for content, and fixed small type for chrome. */
 .root {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
   color: var(--dsw-alias-label-primary);
-  font-size: 13px;
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
 }
 
-/* Follow-up switcher (chips of this session's follow-ups). */
+/* Keep long lists of follow-ups from displacing the transcript. */
 .switcher {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  flex: none;
+  gap: 4px;
+  max-height: min(25%, 100px);
+  padding: 6px 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.switcherItem,
+.newAsk,
+.staleRemove,
+.retry,
+.quoteCancel {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: 400 12px/18px var(--dsw-font-family);
+  cursor: pointer;
 }
 
 .switcherItem {
-  appearance: none;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  max-width: 180px;
+  max-width: min(180px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.switcherActive {
-  border-color: var(--dsw-alias-state-business-primary);
-  color: #fff;
-  background: var(--dsw-alias-button-info-fill);
+.switcherActive,
+.staleRemove,
+.retry {
+  background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
 }
 
-/* A follow-up whose DSH session is archived/deleted: still listed (the row is
-   this plugin's own lineage, and it comes back if the session is restored) but
-   visibly not selectable. */
 .switcherStale {
-  border-style: dashed;
-  color: var(--dsw-alias-label-tertiary);
-  cursor: not-allowed;
+  color: var(--dsw-alias-label-dimmed);
   text-decoration: line-through;
+  cursor: not-allowed;
 }
 
-/* The body's replacement when the SELECTED follow-up went stale under it. */
+/* Transcript: user quotation above a neutral bubble; assistant text unboxed. */
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-wrap: anywhere;
+}
+
+.transcript,
+.userContent,
+.assistantColumn,
+.startHint,
 .staleNotice {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  min-width: 0;
   gap: 8px;
 }
 
-.staleRemove {
-  appearance: none;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.newAsk {
-  appearance: none;
-  border: 1px dashed var(--dsw-alias-border-l3);
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-/* Scrollable transcript area. */
-.body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px 10px;
-}
-
 .transcript {
-  display: flex;
-  flex-direction: column;
   gap: 12px;
 }
 
-/* Fork-seed boundary: sits above the child's own first message (quote +
-   question) and marks where the inherited parent history ends. */
 .seedDivider {
-  text-align: center;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
+  margin-bottom: 8px;
   padding: 6px 0;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
-  margin-bottom: 2px;
+  color: var(--dsw-alias-label-tertiary);
+  text-align: center;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .userRow {
@@ -112,182 +103,215 @@
   justify-content: flex-end;
 }
 
-.assistantRow {
-  display: flex;
-  justify-content: flex-start;
+.userContent {
+  align-items: flex-end;
+  max-width: min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%);
 }
 
-.assistantColumn {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.quoteBlock,
+.questionText {
+  box-sizing: border-box;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+
+.quoteBlock {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(18px + var(--dsh-content-font-delta-secondary, 0px));
+}
+
+.questionText {
+  padding: 10px 16px;
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-specific-bubble, var(--dsw-alias-bg-layer-2));
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+}
+
+.assistantRow,
+.assistantMarkdown,
+.reasoningText {
+  min-width: 0;
   max-width: 100%;
 }
 
-.reasoning {
+/* A wide markdown table scrolls within its message, not the whole pane. */
+.assistantColumn :global(.md-table-wide) {
   max-width: 100%;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 1.5;
+  overflow-x: auto;
+  padding-bottom: 0;
+}
+
+.assistantColumn :global(.md-table-wide) > table {
+  width: auto;
+  max-width: none;
+}
+
+.reasoning,
+.emptyHint,
+.turnFailure,
+.error,
+.upgrading,
+.quoteChip {
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
 }
 
 .reasoning summary {
+  line-height: calc(24px + var(--dsh-content-font-delta-secondary, 0px));
   cursor: pointer;
   user-select: none;
 }
 
 .reasoningText {
-  margin: 6px 0 0 4px;
-  padding-left: 10px;
-  border-left: 2px solid var(--dsw-alias-border-l2);
-  overflow-wrap: anywhere;
+  margin: 4px 0 0 6px;
+  padding-left: 14px;
+  border-left: 1px solid var(--dsw-alias-border-l2);
 }
 
-/* One failed/aborted attempt inside the transcript: the reason, above the
-   partial markdown the model managed to produce before it failed. */
-.turnFailure {
-  max-width: 100%;
-  padding: 2px 0 2px 10px;
-  border-left: 3px solid var(--dsw-alias-state-error-primary);
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.userContent {
-  max-width: 88%;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-}
-
-/* The quoted selection rendered as a markdown-style blockquote. */
-.quoteBlock {
-  margin: 0;
-  padding: 2px 0 2px 10px;
-  border-left: 3px solid var(--dsw-alias-state-business-primary);
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-width: 100%;
-}
-
-.questionText {
-  background: var(--dsw-alias-button-info-fill);
-  color: #fff;
-  border-radius: 12px 12px 2px 12px;
-  padding: 8px 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-/* Assistant output is rendered as raw markdown, like the main conversation. */
-.assistantMarkdown {
-  max-width: 100%;
-  color: var(--dsw-alias-label-primary);
-  font-size: 13px;
-  line-height: 1.6;
-  word-break: break-word;
-}
-
-.startHint {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.staleNotice {
+  align-items: flex-start;
 }
 
 .quoteChip {
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
-  border-radius: 8px;
-  overflow: hidden;
+  padding: 6px 10px 10px;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-specific-selector, var(--dsw-alias-bg-layer-2));
 }
 
 .quoteChipHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 10px;
-  background: var(--dsw-alias-bg-layer-3);
-  font-size: 12px;
+  margin-bottom: 4px;
   color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .quoteCancel {
-  border: none;
-  background: none;
-  padding: 0;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  cursor: pointer;
-}
-
-.quoteCancel:hover {
-  color: var(--dsw-alias-label-primary);
+  margin-right: -6px;
+  padding: 2px 6px;
 }
 
 .quoteChipText {
-  padding: 8px 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
   max-height: 160px;
   overflow-y: auto;
+  white-space: pre-wrap;
 }
 
-.emptyHint {
-  color: var(--dsw-alias-label-dimmed);
+.strategyNote,
+.busyHint,
+.upgrading,
+.error {
+  margin: 0 16px 8px;
+  overflow-wrap: anywhere;
 }
 
-/* Transient note (e.g. inherit degraded to compressed) and the ask-in-flight
-   hint; both sit between the body and the composer card. */
 .strategyNote,
 .busyHint {
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
-  margin: 0 10px;
-  padding: 0 0 6px;
+  line-height: 18px;
 }
 
-/* ── Composer card (DSH input-bar chrome, figma Input_Bottom 75:8208) ───────
-   Same capsule as the main conversation's composer: elevated input surface,
-   l2-darkmode-thin hairline, 22px radius, lv2 shadow; textarea on top and the
-   action row below (chips left, model/context/send right). */
+.upgrading,
+.turnFailure,
+.error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.upgrading[role='status']::before,
+.turnFailure::before,
+.error::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.upgrading[role='status']::before {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .upgrading[role='status']::before {
+    animation: pending 1s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes pending {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+.turnFailure,
+.error {
+  white-space: pre-wrap;
+}
+
+.error {
+  max-height: 25%;
+  overflow-y: auto;
+}
+
+.retry {
+  flex: none;
+  white-space: nowrap;
+}
+
+.transcript .retry {
+  margin-top: 6px;
+}
+
+/* A read-only thread ends with an open action or its archived state. */
+.upgrading:not([role='status']),
+.root > .emptyHint {
+  align-self: center;
+  margin: 0 10px 12px;
+}
+
+/* The draft grows in AskPanel; its scrollport takes over at the height cap. */
 .card {
-  box-sizing: border-box;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l2);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   display: flex;
   flex-direction: column;
+  flex: none;
   gap: 12px;
-  /* Width comes from the flex column's stretch (minus these margins) — a
-     `width: 100%` here would ADD the 10px margins on top and push the card
-     past the panel edge (the right side would be clipped off-screen). */
-  margin: 0 10px 10px;
-  padding-top: 10px;
-  border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
-  border-radius: 22px;
+  margin: 0 16px 30px;
+  padding-top: 8px;
+  border-radius: var(--dsw-radius-panel, 28px);
   background: var(--dsw-specific-input-major);
-  box-shadow: var(--dsw-shadow-lv2);
-  font-size: 16px;
-  line-height: 24px;
+  box-shadow: var(--dsw-elevation-soft, 0 0 0 1px var(--dsw-alias-border-l2), var(--dsw-shadow-lv2));
 }
 
-/* The draft textarea: transparent inside the card (the surface is the
-   card's), caret in business blue, caption placeholder. */
 .input {
   box-sizing: border-box;
-  width: 100%;
-  min-height: 40px;
-  max-height: 160px;
-  resize: vertical;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 200px;
+  margin-right: 4px;
+  padding: 4px 8px 0 14px;
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   border: none;
   outline: none;
   background: transparent;
-  color: var(--dsw-alias-label-primary);
+  color: inherit;
   caret-color: var(--dsw-alias-state-business-primary);
-  padding: 4px 12px 0 16px;
   font: inherit;
 }
 
@@ -295,83 +319,80 @@
   color: var(--dsw-alias-label-caption);
 }
 
-/* Action row: strategy chip left, model + context + send right. */
-.row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 2px 8px 6px;
-  min-width: 0;
+.input:disabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: not-allowed;
 }
 
+@media (pointer: coarse) {
+  .input {
+    font-size: max(16px, var(--dsh-content-font-size, 14px));
+  }
+}
+
+/* The row, not the shrinking model label, anchors both popovers. */
+.row,
 .tools,
 .trailing {
   display: flex;
   align-items: center;
   min-width: 0;
+  gap: 8px;
+}
+
+.row {
+  position: relative;
+  padding: 4px 8px 8px;
 }
 
 .tools {
-  gap: 16px;
+  flex: none;
+  max-width: 52%;
+}
+
+.tools:empty {
+  display: none;
 }
 
 .trailing {
-  flex: none;
-  gap: 12px;
+  margin-left: auto;
 }
 
-/* Chip trigger (permission/model trigger chrome: 28px, rounded pill,
-   secondary 13/500 label, caption chevron). */
+.modelRoot {
+  min-width: 0;
+}
+
 .chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 220px;
+  max-width: min(360px, 100%);
   height: 28px;
   padding: 0 4px 0 8px;
-  border: none;
-  border-radius: 24px;
-  outline: none;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
+  font: 400 13px/20px var(--dsw-font-family);
   cursor: pointer;
 }
 
-.chip:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
+.upgrade {
+  padding-right: 8px;
 }
 
-.chip:focus-visible {
-  box-shadow: 0 0 0 2px var(--dsw-alias-border-l3);
-}
-
-.chip:disabled {
+.chip:disabled,
+.chipReadonly,
+.modelOption:disabled {
   color: var(--dsw-alias-label-dimmed);
   cursor: default;
 }
 
-/* The read-only seat (inherit keeps the parent's model). It carries
-   aria-disabled rather than the native attribute so its tooltip still fires,
-   so the dimmed look has to be painted here. The doubled class is required:
-   .chip:hover:not(:disabled) above is 0-3-0 and would keep the hover fill. */
-.chip.chipReadonly {
-  color: var(--dsw-alias-label-dimmed);
-  cursor: default;
-}
-
-.chip.chipReadonly:hover {
-  background: transparent;
-}
-
-/* The shared 16px glyphs render one step smaller on the exposed trigger. */
-.chipIcon {
+.chipIcon,
+.chipChevron {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: none;
 }
 
 .chipIcon svg {
@@ -379,22 +400,26 @@
   height: 14px;
 }
 
-.chipLabel {
+.chipLabel,
+.chipEffort,
+.modelName,
+.modelDesc,
+.modelGroupTitle,
+.modelCellLabel,
+.modelCellValue {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Effort value beside the model name (caption tone). */
+/* Sacrifice effort text first, then the model name. Never shrink send. */
 .chipEffort {
-  flex: 0 0 auto;
+  flex-shrink: 1000;
   color: var(--dsw-alias-label-caption);
 }
 
 .chipChevron {
-  display: inline-flex;
-  flex: 0 0 auto;
   color: var(--dsw-alias-label-caption);
   transition: transform 120ms ease;
 }
@@ -403,63 +428,88 @@
   transform: rotate(180deg);
 }
 
-/* Primary send (figma IconButton 34:10465): 34px circle, info-fill pair,
-   static white glyph, 0.4 opacity when empty. */
 .primary {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: 999px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-button-info-fill);
-  color: #fff;
+  color: var(--dsw-alias-label-on-color, var(--dsw-static-neutral-00));
   cursor: pointer;
   transition: background-color 100ms ease;
-  transform: translateY(-2px);
 }
 
-.primary:hover:not(:disabled) {
-  background: var(--dsw-alias-button-info-hover);
-}
-
-.primary:disabled {
+.primary:disabled,
+.retry:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
-/* ── Model dropdown (surface tokens match the Menu primitive) ────────────── */
-.modelRoot {
-  position: relative;
-  min-width: 0;
+@container (max-width: 320px) {
+  .row,
+  .tools,
+  .trailing {
+    gap: 4px;
+  }
+
+  .chipEffort {
+    display: none;
+  }
+}
+
+@container (max-width: 280px) {
+  .tools .chipLabel {
+    display: none;
+  }
+
+  .body {
+    padding-inline: 10px;
+  }
+}
+
+/* Model and context popovers must fit the pane, not just the viewport. */
+.modelMenu,
+.meterPanel {
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  z-index: 20;
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  max-height: min(360px, calc(100dvh - 96px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: var(--dsw-specific-menu);
+  backdrop-filter: var(--dsw-menu-backdrop-filter);
+  box-shadow: var(--dsw-elevation-prominent, var(--dsw-shadow-lv3));
+  line-height: 20px;
 }
 
 .modelMenu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  z-index: 20;
   display: flex;
   flex-direction: column;
-  width: min(240px, calc(100vw - 32px));
-  max-height: min(360px, calc(100vh - 96px));
-  overflow: hidden;
+  width: 240px;
   padding: 4px;
-  border: 1px solid var(--dsw-alias-border-inverted);
-  border-radius: 12px;
-  background: var(--dsw-specific-menu);
-  box-shadow: var(--dsw-shadow-lv3);
-  color: var(--dsw-alias-label-primary);
   font-size: 13px;
-  line-height: 20px;
+}
+
+.modelStatus,
+.modelGroupTitle,
+.modelDesc {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .modelStatus {
-  padding: 10px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 13px;
-  line-height: 20px;
+  padding: 8px;
 }
 
 .modelError,
@@ -467,14 +517,14 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  padding: 7px 8px;
-  border-radius: 8px;
+  gap: 6px;
+  margin-bottom: 3px;
+  padding: 6px 7px;
+  border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .modelWarn {
@@ -483,9 +533,9 @@
 }
 
 .modelRetry {
-  flex: 0 0 auto;
+  flex: none;
   padding: 0;
-  border: none;
+  border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -505,39 +555,27 @@
 .modelGroupTitle {
   position: sticky;
   top: 0;
-  z-index: 1;
   padding: 5px 8px 3px;
   background: var(--dsw-specific-menu);
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 18px;
   font-weight: 500;
 }
 
-.modelOption {
+.modelOption,
+.modelCell {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  min-height: 38px;
-  padding: 6px 8px;
-  border: none;
-  border-radius: 10px;
-  outline: none;
+  min-height: 34px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 12px);
   background: transparent;
   color: inherit;
+  font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.modelOption:hover:not(:disabled),
-.modelOption:focus-visible {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.modelOption:disabled {
-  color: var(--dsw-alias-label-dimmed);
-  cursor: default;
 }
 
 .modelOptionCopy {
@@ -548,97 +586,46 @@
 }
 
 .modelName {
-  overflow: hidden;
-  color: inherit;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.modelDesc {
-  overflow: hidden;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
   line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .modelCheck {
   display: grid;
   place-items: center;
-  flex: 0 0 18px;
+  flex: 0 0 14px;
+}
+
+.modelOptionSelected .modelCheck {
   color: var(--dsw-alias-label-primary);
-}
-
-/* Two-level root cells: 40px row, 10px side padding, 8px gap, 10px radius;
-   14/22 primary label, tertiary value, right chevron drilling in. */
-.modelCell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 40px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  line-height: 22px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.modelCell:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.modelCellLabel {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .modelCellValue {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1;
+  text-align: right;
   color: var(--dsw-alias-label-tertiary);
 }
 
 .modelCellChevron {
-  flex: 0 0 auto;
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* ── Context-occupancy meter (ring + breakdown panel) ────────────────────── */
 .meterRoot {
-  position: relative;
   display: inline-flex;
+  flex: none;
 }
 
 .meterTrigger {
   display: grid;
   place-items: center;
-  flex: none;
   width: 28px;
   height: 28px;
-  border: none;
-  border-radius: 999px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
-}
-
-.meterTrigger:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .meterTrack {
@@ -655,39 +642,28 @@
 }
 
 .meterPanel {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 100;
-  box-sizing: border-box;
   width: 264px;
   padding: 12px;
-  border: 1px solid var(--dsw-alias-border-inverted);
-  border-radius: 12px;
-  background: var(--dsw-specific-menu);
-  box-shadow: var(--dsw-shadow-lv3);
   font-size: 12px;
-  line-height: 20px;
   color: var(--dsw-alias-label-secondary);
-  cursor: default;
 }
 
 .meterHeader {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.meterFigures,
+.meterPercent {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .meterFigures {
   margin-left: auto;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-primary);
-}
-
-.meterPercent {
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
 }
 
 .meterHeadline {
@@ -700,6 +676,7 @@
   margin: 10px 0 12px;
   height: 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-interactive-bg-hover);
   overflow: hidden;
 }
@@ -719,19 +696,18 @@
   height: 8px;
   border-radius: 2px;
   background: var(--meter-tint);
-  vertical-align: baseline;
 }
 
 .meterColorSystem {
-  --meter-tint: var(--dsw-static-neutral-bluish-400);
+  --meter-tint: var(--dsw-alias-chart-system, var(--dsw-static-neutral-bluish-400));
 }
 
 .meterColorTools {
-  --meter-tint: rgb(167, 139, 250);
+  --meter-tint: var(--dsw-alias-chart-tools, var(--dsw-static-violet-400));
 }
 
 .meterColorMessages {
-  --meter-tint: var(--dsw-static-blue-450);
+  --meter-tint: var(--dsw-alias-chart-messages, var(--dsw-static-blue-450));
 }
 
 .meterRows {
@@ -746,19 +722,41 @@
   padding: 2px 0;
 }
 
-.meterRow dt {
-  color: var(--dsw-alias-label-secondary);
-}
-
 .meterRow dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary);
 }
 
-.error {
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 12px;
-  padding: 0 10px 8px;
-  white-space: pre-wrap;
+@media (hover: hover) {
+  .primary:hover:not(:disabled) {
+    background: var(--dsw-alias-button-info-hover);
+  }
+
+  .switcherItem:hover:not(:disabled),
+  .newAsk:hover,
+  .retry:hover:not(:disabled),
+  .staleRemove:hover,
+  .quoteCancel:hover,
+  .chip:hover:not(:disabled, .chipReadonly),
+  .modelOption:hover:not(:disabled),
+  .modelCell:hover,
+  .meterTrigger:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.chip:focus-visible,
+.primary:focus-visible,
+.retry:focus-visible,
+.switcherItem:focus-visible,
+.newAsk:focus-visible,
+.meterTrigger:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+}
+
+.modelOption:focus-visible,
+.modelCell:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
 }

@@ -58,6 +58,7 @@ import {
 } from './title.ts'
 import { promptLocaleOf } from './prompt-locale.ts'
 import { resolveAnswerRoute, resolveModelId } from './route.ts'
+import { createSideApi } from './side-agent.ts'
 import { disconnectSignal, parseDirectAnswerRequest, streamDirectAnswer } from './direct-answer.ts'
 import type {
   SidebarqaCatalog,
@@ -616,7 +617,9 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
 
   // ── JSON API ──────────────────────────────────────────────────────────────
   const cache = new Map<string, CacheEntry>()
-  const api = buildApi(ctx, getConfig, cache, () => configFace, () => settingsRefusal)
+  const side = createSideApi(ctx)
+  const api: Record<string, ApiMethod> = Object.assign(Object.create(null),
+    buildApi(ctx, getConfig, cache, () => configFace, () => settingsRefusal), { side, sideList: side.list })
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/sidebarqa/api',
@@ -649,17 +652,13 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
           // gets the JSON envelope), then committed to NDJSON until it ends.
           const request = parseDirectAnswerRequest(payload)
           if (answerAbort!.signal.aborted) return
-          // Resolve the route BEFORE streaming: a provider that is not
-          // registered on this host cannot answer at all, so the request falls
-          // back to the client's suggested route (the main conversation's
-          // model) when that one is alive. The substitution is reported in the
-          // stream's `start` frame, never silently.
-          const resolution = await resolveAnswerRoute(ctx.llm, request, request.fallback)
+          // Only normalize aliases on the selected route; never borrow the main model.
+          const resolution = await resolveAnswerRoute(ctx.llm, request)
           request.provider = resolution.route.provider
           request.model = resolution.route.model
           request.reasoningEffort = resolution.route.reasoningEffort
           if (answerAbort!.signal.aborted || res.destroyed) return
-          await streamDirectAnswer(ctx.llm, request, res, answerAbort!.signal, resolution.fallback)
+          await streamDirectAnswer(ctx.llm, request, res, answerAbort!.signal)
           return
         }
         const handler = api[method]
