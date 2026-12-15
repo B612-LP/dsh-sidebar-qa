@@ -32,6 +32,9 @@ function ReplyAction({ branches, sessionId, messageId, useSessions, useWorkspace
   useEffect(() => { if (eligible) branches.ensure(sessionId) }, [branches, sessionId, eligible])
   if (!eligible || count < 0 || !messageId) return null
   const launch = (another: boolean) => {
+    // Keep the hovered control stable while the native sidebar opens.
+    // aria-disabled preserves the accessible state; guard both keyboard and pointer activation.
+    if (busy) return
     setBusy(true)
     setError('')
     void branches.open({ parentSessionId: sessionId, messageId, another }).catch(err => {
@@ -41,13 +44,13 @@ function ReplyAction({ branches, sessionId, messageId, useSessions, useWorkspace
   const label = t(count > 0 ? 'askOpenAgent' : 'askSideHere')
   return <>
     <Tooltip label={busy ? t('askUpgrading') : label} side="bottom">
-      <button type="button" aria-label={label} className={css.action} disabled={busy} aria-busy={busy} onClick={() => launch(false)}>
+      <button type="button" aria-label={label} className={css.action} aria-disabled={busy} onClick={() => launch(false)}>
         <Glyph icon={question} />
         {count > 0 && <span className={css.dot} />}
       </button>
     </Tooltip>
     {count > 0 && <Tooltip label={t('askSideMore')} side="bottom">
-      <button type="button" aria-label={t('askSideMore')} className={css.action} disabled={busy} onClick={() => launch(true)}>
+      <button type="button" aria-label={t('askSideMore')} className={css.action} aria-disabled={busy} onClick={() => launch(true)}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
       </button>
     </Tooltip>}
