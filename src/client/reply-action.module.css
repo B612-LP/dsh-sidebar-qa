@@ -14,6 +14,6 @@
 }
 .action svg { flex: none; width: calc(16px + var(--dsh-content-font-delta, 0px)); height: calc(16px + var(--dsh-content-font-delta, 0px)); }
 .action:hover, .action:focus-visible { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
-.action:disabled { opacity: .55; cursor: progress; }
+.action:disabled { opacity: .55; }
 .dot { position: absolute; inset-block-start: 3px; inset-inline-end: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-state-business-primary); }
 .error { max-width: 200px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dsw-alias-label-secondary); font-size: 12px; }
