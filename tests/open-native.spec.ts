@@ -62,7 +62,7 @@ function browser() {
   const page = Object.assign(new EventTarget(), { activeElement: {}, body: {} })
   vi.stubGlobal('document', page)
   const f = setup()
-  const root = { isConnected: false, isContentEditable: true, getClientRects: () => [{}], focus: vi.fn() }
+  const root = { isConnected: false, isContentEditable: true, getClientRects: () => [{}], focus: vi.fn(() => { page.activeElement = root }) }
   const focus = vi.fn()
   const scope = vi.fn((id: string) => id === target.sessionId ? f.binding.ctx : undefined)
   Object.assign(f.ctx.sessions, { scope })
@@ -92,6 +92,44 @@ describe('side Agent focus', () => {
     expect(f.composer.draft).toBe(draft)
   })
 
+  it('focuses on the first mount even when creation and rendering are both slow', async () => {
+    const f = browser()
+    let notify!: () => void
+    const disconnect = vi.fn()
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { notify = callback }
+      observe() {}
+      disconnect = disconnect
+    })
+    const opening = openNative(f.ctx, target)
+    vi.advanceTimersByTime(7_000)
+    await opening
+    vi.advanceTimersByTime(5_000)
+    expect(f.focus).not.toHaveBeenCalled()
+    f.root.isConnected = true
+    notify()
+    expect(f.page.activeElement).toBe(f.root)
+    vi.runAllTimers()
+    expect(f.focus).toHaveBeenCalledOnce()
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(f.input.requestDraftInitialization).not.toHaveBeenCalled()
+  })
+
+  it('retries a rejected focus during the dock transition, unless the user clicks away', async () => {
+    for (const clicked of [false, true]) {
+      const f = browser()
+      f.root.isConnected = true
+      f.root.focus.mockImplementationOnce(() => {})
+      await openNative(f.ctx, target)
+      vi.advanceTimersByTime(0)
+      expect(f.root.focus).toHaveBeenCalledOnce()
+      if (clicked) f.page.dispatchEvent(new Event('pointerdown'))
+      vi.runAllTimers()
+      expect(f.page.activeElement === f.root).toBe(!clicked)
+      expect(f.focus).toHaveBeenCalledTimes(clicked ? 1 : 2)
+    }
+  })
+
   it.each(['pointerdown', 'keydown', 'beforeinput', 'focus', 'tab', 'parent', 'collapse', 'timeout'])(
     'abandons delayed focus after %s', async reason => {
       const f = browser()
@@ -100,7 +138,7 @@ describe('side Agent focus', () => {
       else if (reason === 'parent') f.sidebarRight.mounted.getSnapshot = () => 'other'
       else if (reason === 'collapse') f.sidebarRight.isExpanded = () => false
       else if (reason === 'focus') f.page.activeElement = {}
-      else if (reason === 'timeout') vi.advanceTimersByTime(2000)
+      else if (reason === 'timeout') vi.advanceTimersByTime(10_000)
       else f.page.dispatchEvent(new Event(reason))
       f.root.isConnected = true
       vi.runAllTimers()
