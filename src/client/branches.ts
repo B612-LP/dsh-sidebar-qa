@@ -4,6 +4,7 @@ import { sidebarqaApi, type SideBranch, type SideRequest } from './api.ts'
 import type { SidebarqaDirectThread } from './store.ts'
 import { currentModelOf, mintRequestId } from './session-wire.ts'
 import { openNative } from './open-native.ts'
+import { captureSideFocus } from './side-focus.ts'
 import { promptLocale, t } from './locales.ts'
 import { topicFromQuote } from './injection.ts'
 
@@ -59,7 +60,7 @@ export function createBranches(ctx: Context) {
     loads.set(id, load)
     return load
   }
-  async function launch(input: Launch): Promise<void> {
+  async function launch(input: Launch, focus: ReturnType<typeof captureSideFocus>): Promise<void> {
     const { parentSessionId, messageId, thread, draft, quote } = input
     if (thread && thread.parentSessionId !== parentSessionId) throw new Error('Mismatched follow-up parent')
     const listed = await refresh(parentSessionId)
@@ -68,7 +69,7 @@ export function createBranches(ctx: Context) {
     const previous = input.another ? undefined : listed.branches.findLast(b =>
       key !== undefined ? b.branchId === key : messageId !== undefined && b.messageId === messageId)
     if (previous) {
-      await openNative(ctx, { parentSessionId, sessionId: previous.sessionId, fresh: false, draft })
+      await openNative(ctx, { parentSessionId, sessionId: previous.sessionId, fresh: false, draft, focus })
       return
     }
     const label = topicFromQuote(thread?.title.replace(/^❓\s*/, '') || quote || '', t('askSideTitle'))
@@ -84,7 +85,7 @@ export function createBranches(ctx: Context) {
       ...current.branches.filter(b => b.branchId !== branchId),
       { branchId, messageId, sessionId: result.sessionId, createdAt: Date.now(), label },
     ] })
-    await openNative(ctx, { parentSessionId, sessionId: result.sessionId, fresh: result.created, draft })
+    await openNative(ctx, { parentSessionId, sessionId: result.sessionId, fresh: result.created, draft, focus })
   }
   return {
     snapshot, refresh,
@@ -97,7 +98,11 @@ export function createBranches(ctx: Context) {
       const key = JSON.stringify([input.parentSessionId, input.thread?.id ?? input.messageId ?? input.branchId])
       const active = opening.get(key)
       if (active) return active
-      const task = launch(input).finally(() => { opening.delete(key) })
+      const focus = captureSideFocus()
+      const task = launch(input, focus).catch(error => {
+        focus?.cancel()
+        throw error
+      }).finally(() => { opening.delete(key) })
       opening.set(key, task)
       return task
     },

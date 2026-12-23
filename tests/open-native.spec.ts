@@ -52,7 +52,61 @@ function setup() {
   return { ctx, row, byId, listeners, archivedSessionIds, binding, retain, release, composer, input, ...services }
 }
 
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+function browser() {
+  vi.useFakeTimers()
+  const page = Object.assign(new EventTarget(), { activeElement: {}, body: {} })
+  vi.stubGlobal('document', page)
+  const f = setup()
+  const root = { isConnected: false, isContentEditable: true, getClientRects: () => [{}], focus: vi.fn() }
+  const focus = vi.fn()
+  const scope = vi.fn((id: string) => id === target.sessionId ? f.binding.ctx : undefined)
+  Object.assign(f.ctx.sessions, { scope })
+  const facade = { state: { getSnapshot: () => f.composer }, editor: { getRootElement: () => root }, focus }
+  f.input.for.mockReturnValue(facade)
+  return { ...f, page, root, focus, scope }
+}
+
+describe('side Agent focus', () => {
+  it('waits for the child, focuses once per open, and never replaces an existing draft', async () => {
+    const f = browser()
+    await openNative(f.ctx, { ...target, draft })
+    vi.advanceTimersByTime(32)
+    expect(f.focus).not.toHaveBeenCalled()
+    f.root.isConnected = true
+    vi.runAllTimers()
+    expect(f.focus).toHaveBeenCalledOnce()
+    expect(f.root.focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(f.scope).toHaveBeenCalledWith(target.sessionId)
+    expect(f.input.for).toHaveBeenLastCalledWith(f.binding.ctx)
+    f.focus.mockImplementationOnce(() => { f.page.activeElement = f.root })
+    await openNative(f.ctx, { ...target, fresh: false })
+    vi.runAllTimers()
+    expect(f.focus).toHaveBeenCalledTimes(2)
+    expect(f.root.focus).toHaveBeenCalledOnce()
+    expect(f.input.requestDraftInitialization).toHaveBeenCalledOnce()
+    expect(f.composer.draft).toBe(draft)
+  })
+
+  it.each(['pointerdown', 'keydown', 'beforeinput', 'focus', 'tab', 'parent', 'collapse', 'timeout'])(
+    'abandons delayed focus after %s', async reason => {
+      const f = browser()
+      await openNative(f.ctx, target)
+      if (reason === 'tab') f.sidebarRight.active = () => ({ kind: 'sidechat', contentId: 'other' })
+      else if (reason === 'parent') f.sidebarRight.mounted.getSnapshot = () => 'other'
+      else if (reason === 'collapse') f.sidebarRight.isExpanded = () => false
+      else if (reason === 'focus') f.page.activeElement = {}
+      else if (reason === 'timeout') vi.advanceTimersByTime(2000)
+      else f.page.dispatchEvent(new Event(reason))
+      f.root.isConnected = true
+      vi.runAllTimers()
+      expect(f.focus).not.toHaveBeenCalled()
+    })
+})
 
 describe('openNative', () => {
   it('seeds the exact unsent text in the child and hands off to the official docked tab', async () => {

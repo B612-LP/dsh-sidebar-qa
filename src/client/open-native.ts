@@ -1,4 +1,5 @@
 import type { Context } from '../context-types.ts'
+import { captureSideFocus } from './side-focus.ts'
 
 const SIDECHAT_ID = '@deepseek-ai/dsh-client-ui-sidechat'
 const LIST_TIMEOUT_MS = 10_000
@@ -62,8 +63,9 @@ export async function openNative(ctx: Context, input: {
   sessionId: string
   draft?: string
   fresh: boolean
+  focus?: ReturnType<typeof captureSideFocus>
 }): Promise<void> {
-  const { parentSessionId, sessionId, draft } = input
+  const { parentSessionId, sessionId, draft, focus = captureSideFocus() } = input
   if (!parentSessionId || !sessionId || parentSessionId === sessionId) throw new Error('Invalid side conversation')
   const sessions = ctx.sessions as SideSessions
   await waitForSide(sessions.list, sessionId)
@@ -86,10 +88,13 @@ export async function openNative(ctx: Context, input: {
     const address = `dsh-resource://sidechat/session/${encodeURIComponent(sessionId)}`
     bar.openResourceIn(parentSessionId, address, { kind: 'sidechat', destination: 'sidebar' })
     // An unadopted parent store makes openResourceIn silently do nothing.
-    const active = bar.active()
-    if (!bar.isExpanded() || active?.kind !== 'sidechat' || active.contentId !== address) {
-      throw new Error('Could not reveal the side conversation in the sidebar')
+    const isActive = () => {
+      const active = bar.active()
+      return bar.mounted.getSnapshot() === parentSessionId && bar.isExpanded()
+        && active?.kind === 'sidechat' && active.contentId === address
     }
+    if (!isActive()) throw new Error('Could not reveal the side conversation in the sidebar')
+    focus?.reveal(ctx, sessionId, isActive)
   } finally {
     ref?.release()
   }
