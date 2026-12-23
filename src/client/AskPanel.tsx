@@ -106,7 +106,8 @@ export function AskPanel(props: AskPanelProps) {
     setOpenQuote(takeQuote())
   }, [takeQuote, revision])
   const metaQuote = quoteConsumed ? null : openQuote
-  const pendingQuote = metaQuote ?? snapshot.pendingBySession[sessionId] ?? null
+  const localQuote = snapshot.pendingBySession[sessionId]
+  const pendingQuote = metaQuote ?? localQuote ?? null
   const children = snapshot.parentToChildren[sessionId] ?? []
 
   const sessionList = useSyncExternalStore(
@@ -367,10 +368,15 @@ export function AskPanel(props: AskPanelProps) {
     }
   }, [sidebar, revision, sessionId, store])
 
-  // Pre-focus the composer when the tab becomes visible.
+  // Each popover click creates a fresh local quote, even for identical text.
+  // Ignore its later navigation echo and don't refocus on send/cancel.
+  const wasVisible = useRef(false)
   useEffect(() => {
-    if (visible) inputRef.current?.focus()
-  }, [visible])
+    if (visible && (!wasVisible.current || localQuote !== undefined)) {
+      inputRef.current?.focus({ preventScroll: true })
+    }
+    wasVisible.current = visible
+  }, [visible, localQuote])
 
   // Stream the active follow-up's transcript. The follow's opening window
   // anchors the fork-seed boundary and hands out the log cut later pages must

@@ -67,6 +67,18 @@ describe('createSidebarqaStore', () => {
     expect(store.getSnapshot().pendingBySession.s1).toBeUndefined()
   })
 
+  it('changes the Ask focus signal for a repeated selection but not unrelated updates', () => {
+    const store = createSidebarqaStore()
+    const current = () => store.getSnapshot().pendingBySession.main
+    store.setPendingQuote('main', { text: 'same selection' })
+    const first = current()
+    store.setPendingQuote('other', { text: 'other selection' })
+    store.addChild('main', 'side')
+    expect(current()).toBe(first)
+    store.setPendingQuote('main', { text: 'same selection' })
+    expect(current()).not.toBe(first)
+  })
+
   it('returns a stable snapshot reference between mutations (useSyncExternalStore contract)', () => {
     const store = createSidebarqaStore()
     const before = store.getSnapshot()
