@@ -1,12 +1,13 @@
 /**
- * The floating action bar shown over a validated selection. Two buttons:
+ * The floating action bar shown over a validated selection. ChatGPT opens a separate draft;
  * 「添加到对话」 appends the selection to the CURRENT session's main composer,
  * and 「提问」 parks the quote and opens the sidebar ask tab. Rendered into the
  * plugin's own body host root; `onMouseDown` is prevented so clicking a button
  * never collapses the selection before it is captured.
  */
-import { useSyncExternalStore, type MouseEvent } from 'react'
-import { t } from './locales.ts'
+import { useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { askChatGPT, explanationDraft } from './chatgpt.ts'
+import { promptLocale, t } from './locales.ts'
 import { useLocaleRevision } from './use-locale.ts'
 import type { SelectionController } from './selection.ts'
 import { roleOfKind } from './selection.ts'
@@ -33,21 +34,46 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
     (cb: () => void) => controller.subscribe(cb),
     () => controller.getSnapshot(),
   )
+  const [notice, setNotice] = useState<{ key: 'gptBusy' | 'gptOccupied' | 'gptPermission' | 'gptUnavailable' | 'gptFailed'; draft?: string; manual?: boolean } | null>(null)
+  const busy = notice?.key === 'gptBusy'
+  const feedback = notice && (
+    <div className={css.notice} role="status">
+      <span>{t(notice.key)}</span>
+      {notice.draft && (notice.manual
+        ? <textarea readOnly aria-label={t('gptCopy')} value={notice.draft} onFocus={e => e.currentTarget.select()} />
+        : <button type="button" className={css.action} onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(notice.draft!)
+              setNotice(null)
+            } catch { setNotice({ ...notice, manual: true }) }
+          }}>{t('gptCopy')}</button>)}
+      {!busy && <button type="button" className={css.action} aria-label={t('gptClose')} onClick={() => setNotice(null)}>×</button>}
+    </div>
+  )
   const selection = state.selection
-  if (selection === null) return null
+  if (selection === null) return feedback
 
   // NO HOOKS BELOW THIS POINT: the early return above would make any hook a
   // conditional call. Both handlers are plain closures on purpose — wrapping
   // them in useCallback would sit after the return and break the hook order.
   //
-  // Both surfaces render the same two buttons anchored ABOVE the selection.
-  // better-sidebar draws its own insert bar there too on documents; the user
-  // prefers this bar on top of it (z-index 2147483000 wins the overlap) over
-  // an inconsistent below-the-selection anchor.
+  // Native chat actions sit above the selection. Documents keep their old placement.
   const { rect, text, kind, anchorKey, sessionId, doc } = selection
   const isDoc = doc !== undefined
-  const left = rect.left + rect.width / 2
-  const top = rect.top - 10
+  const left = Math.min(window.innerWidth - 146, Math.max(146, rect.left + rect.width / 2))
+  const below = rect.top < 48 || (!isDoc && rect.bottom + 42 <= window.innerHeight)
+  const top = below ? rect.bottom + 40 : rect.top - (isDoc ? 10 : 46)
+
+  const chatgpt = (): void => {
+    if (busy) return
+    controller.clear()
+    window.getSelection()?.removeAllRanges()
+    setNotice({ key: 'gptBusy' })
+    void askChatGPT(sessionId, text).then(({ status, draft }) => {
+      if (status === 'filled') setNotice(null)
+      else setNotice({ key: status === 'occupied' ? 'gptOccupied' : status === 'permission' ? 'gptPermission' : 'gptUnavailable', draft })
+    }).catch(() => setNotice({ key: 'gptFailed', draft: explanationDraft(text, null, promptLocale()) }))
+  }
 
   const quoteOf = (): PendingQuote => isDoc
     ? { text, doc }
@@ -78,7 +104,7 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
   }
 
   return (
-    <div className={css.popover} style={{ left, top }}>
+    <>{feedback}<div className={css.popover} style={{ left, top }}>
       <button
         type="button"
         className={`${css.action} ${css.secondary}`}
@@ -97,6 +123,10 @@ export function SelectionPopover({ controller, onAsk, onAddToConversation }: Sel
       >
         {t('askPopoverButton')}
       </button>
-    </div>
+      <button type="button" className={css.action} disabled={busy} title={t('gptTitle')}
+        onMouseDown={keepSelection} onMouseUp={keepSelection} onClick={fire(chatgpt)}>
+        ChatGPT ↗
+      </button>
+    </div></>
   )
 }

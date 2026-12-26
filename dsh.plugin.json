@@ -1,6 +1,6 @@
 {
   "id": "dsh-external/dsh-sidebar-qa",
-  "version": "1.2.3-b612.14",
+  "version": "1.2.3-b612.15",
   "main": "./lib/index.js",
   "description": "划词直答，一键转为原生侧边 Agent，或从指定回复开始追问。",
   "engines": {

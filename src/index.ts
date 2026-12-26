@@ -59,6 +59,7 @@ import {
 import { promptLocaleOf } from './prompt-locale.ts'
 import { resolveAnswerRoute, resolveModelId } from './route.ts'
 import { createSideApi } from './side-agent.ts'
+import { fillChatGPT } from './chatgpt.ts'
 import { disconnectSignal, parseDirectAnswerRequest, streamDirectAnswer } from './direct-answer.ts'
 import type {
   SidebarqaCatalog,
@@ -297,6 +298,7 @@ function buildApi(
         throw new SidebarqaError('settings-rejected', error instanceof Error ? error.message : String(error), 400)
       }
     },
+    chatgptDraft: fillChatGPT,
     context: async (payload): Promise<SidebarqaContextResult> => {
       const mainSessionId = requireString(payload, 'mainSessionId')
       const record = payload as {
@@ -358,7 +360,8 @@ function buildApi(
 
       // `trim`: the last N segments verbatim — deterministic and free, no model.
       if (strategy === 'trim') {
-        const text = buildTrimContext(extractSegments(surface.events), config.trimWindowMessages, undefined, locale)
+        const count = (payload as { purpose?: unknown }).purpose === 'chatgpt' ? 10 : config.trimWindowMessages
+        const text = buildTrimContext(extractSegments(surface.events), count, undefined, locale)
         if (text === '') return { degraded: true, text: null, sourceSeq, reason: 'empty-surface' }
         return { degraded: false, text, sourceSeq }
       }
@@ -640,6 +643,11 @@ export function apply(ctx: Context, config?: SidebarqaLiveConfig): void {
       const method = pathname.startsWith('/sidebarqa/api/') ? pathname.slice('/sidebarqa/api/'.length) : undefined
       if (method === undefined || method.includes('/')) {
         writeError(res, new SidebarqaError('not-found', 'unknown sidebarqa API method', 404))
+        return
+      }
+      // Native window access requires an authenticated owner, never the legacy host-only fence.
+      if (method === 'chatgptDraft' && peer?.principal?.kind !== 'owner') {
+        writeError(res, new SidebarqaError('forbidden', 'owner required', 403))
         return
       }
       // Subscribe before reading the body or awaiting model resolution: either

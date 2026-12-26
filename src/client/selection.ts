@@ -144,6 +144,8 @@ export function createSelectionController(
         || selection.anchorKey !== next.anchorKey
         || selection.sessionId !== next.sessionId
         || selection.kind !== next.kind
+        || selection.rect.top !== next.rect.top || selection.rect.left !== next.rect.left
+        || selection.rect.width !== next.rect.width || selection.rect.bottom !== next.rect.bottom
       ))
     if (!changed) return
     selection = next
@@ -183,6 +185,18 @@ export function createSelectionController(
     debounceTimer = window.setTimeout(recompute, DEBOUNCE_MS)
   }
 
+  // A scroll (including native smooth scroll to selection) changes the viewport
+  // rectangle without firing selectionchange. Never resurrect a dismissed bar.
+  const reposition = (): void => {
+    if (!selection) return
+    const range = window.getSelection()
+    if (!range?.rangeCount || range.isCollapsed) return
+    const rect = range.getRangeAt(0).getBoundingClientRect()
+    if (rect.top === selection.rect.top && rect.left === selection.rect.left) return
+    selection = { ...selection, rect: { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width } }
+    notify()
+  }
+  document.addEventListener('scroll', reposition, true)
   document.addEventListener('selectionchange', onSelectionChange)
   document.addEventListener('mouseup', recompute)
   document.addEventListener('keyup', onSelectionChange)
@@ -198,6 +212,7 @@ export function createSelectionController(
       notify()
     },
     dispose(): void {
+      document.removeEventListener('scroll', reposition, true)
       document.removeEventListener('selectionchange', onSelectionChange)
       document.removeEventListener('mouseup', recompute)
       document.removeEventListener('keyup', onSelectionChange)

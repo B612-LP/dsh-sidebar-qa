@@ -8,7 +8,7 @@
   z-index: 2147483000;
   transform: translate(-50%, -100%);
   pointer-events: auto;
-  /* Two actions side by side. nowrap keeps the pair on one line: the box is
+  /* Actions side by side. nowrap keeps them on one line: the box is
      centered on the selection, so wrapping would jump it vertically. */
   display: flex;
   align-items: center;
@@ -29,6 +29,27 @@
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
+
+.notice {
+  pointer-events: auto;
+  position: fixed;
+  bottom: 24px;
+  left: clamp(16px, 22vw, 320px);
+  max-width: calc(100vw - 56px);
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-button-floating-fill);
+}
+
+.notice .action { box-shadow: none; white-space: nowrap; }
+.notice textarea { min-width: 0; }
 
 .action:hover {
   background: var(--dsw-alias-button-floating-hover);

@@ -160,6 +160,8 @@ export interface SideRequest {
 
 /** The sidebarqa API surface (session scope-free; the route fences itself). */
 export const sidebarqaApi = {
+  chatgptDraft: (id: string, draft: string, desktop: boolean, signal?: AbortSignal) =>
+    call<import('../chatgpt.ts').DraftStatus>('chatgptDraft', { id, draft, desktop }, signal),
   side: (input: SideRequest) => call<{ sessionId: string; created: boolean }>('side', { ...input }),
   sideList: (parentSessionId: string) => call<{ branches: SideBranch[]; archivedDirectIds: string[] }>('sideList', { parentSessionId }),
   context: (payload: Record<string, unknown>, signal?: AbortSignal) =>

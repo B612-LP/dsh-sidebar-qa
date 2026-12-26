@@ -66,6 +66,31 @@ function liveConfigOf(value: SidebarqaConfig): SidebarqaLiveConfig {
   }])) as SidebarqaLiveConfig
 }
 
+describe('ChatGPT handoff', () => {
+  it('retains exactly ten recent text messages without changing ordinary trim', async () => {
+    const events: unknown[] = Array.from({ length: 12 }, (_, n) => ({
+      type: 'user/message', data: { content: [{ type: 'text', text: `message-${n}.` + 'a'.repeat(1200) }] },
+    }))
+    events.push({ type: 'tool/result', data: { text: 'secret' } },
+      { type: 'user/message', data: { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'secret' }] } })
+    const call = mount({ config: liveConfigOf({ ...SIDEBARQA_DEFAULTS, trimWindowMessages: 2 }),
+      sessionQuery: { readSurface: async () => ({ events }) } })
+    const read = async (purpose?: string): Promise<string> => JSON.parse((await call({ host: '127.0.0.1' }, 'context',
+      { mainSessionId: 's', strategy: 'trim', purpose })).body).value.text
+    const draft = await read('chatgpt')
+    expect(draft.match(/message-\d+/g)).toEqual(Array.from({ length: 10 }, (_, i) => `message-${i + 2}`))
+    expect(draft).not.toContain('secret')
+    expect(draft).not.toContain('a'.repeat(1001))
+    expect((await read()).match(/message-\d+/g)).toEqual(['message-10', 'message-11'])
+  })
+  it('rejects arbitrary window targets', async () => {
+    const call = mount({})
+    const input = { id: 'https://example.com', draft: 'text' }
+    expect((await call({ host: '127.0.0.1' }, 'chatgptDraft', input)).statusCode).toBe(403)
+    expect((await call({}, 'chatgptDraft', input, { principal: { kind: 'owner' } })).statusCode).toBe(400)
+  })
+})
+
 describe('issue #23 config read/write and effective model', () => {
   const headers = { host: '127.0.0.1' }
 

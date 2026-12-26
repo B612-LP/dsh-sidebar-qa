@@ -1,6 +1,12 @@
 # dsh-sidebar-qa
 
-> **B612-LP 维护分支 · 1.2.3-b612.14**，基于 [ChenRuoT 上游](https://github.com/ChenRuoT/dsh-sidebar-qa)。[English](./README_EN.md)
+> **B612-LP 维护分支 · 1.2.3-b612.15**，基于 [ChenRuoT 上游](https://github.com/ChenRuoT/dsh-sidebar-qa)。[English](./README_EN.md)
+
+## 划词 → ChatGPT ↗
+
+在独立的 ChatGPT 网页中填写可编辑草稿，不代发。包含选文和主对话最近 10 条用户/助手文本（每条最多 1000 字符），不含工具日志和思考。点击前请确认这些内容适合交给 ChatGPT；草稿可能由网站保存。网址只携带随机窗口标记，不含对话。后续直接在网页追问。
+
+自动填写适用于同一台 Mac 上的浏览器，需要 Swift 命令行工具和辅助功能权限。桌面版在默认浏览器为标准安装路径的 Edge、Chrome 或 Brave 时请求独立右侧窗口；网页版通过浏览器弹窗打开。全屏或多桌面时窗口位置取决于系统。已有草稿、未登录跳转、弹窗被拦截或填入未确认时，可在 DSH 点「复制提问」手动粘贴。
 
 ## 直答与侧边 Agent
 
